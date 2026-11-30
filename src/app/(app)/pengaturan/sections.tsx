@@ -278,6 +278,28 @@ export function FloorSetting({ accountId, accountName, floor }: { accountId: str
   );
 }
 
+export function AiBudgetSetting({ accountId, accountName, amount: initial, enabled }: {
+  accountId: string; accountName: string; amount: string; enabled: boolean;
+}) {
+  const [amount, setAmount] = useState<string | null>(initial);
+  const [saved, setSaved] = useState(false);
+  const save = useMutation<Record<string, unknown>>("/api/v1/settings", "PATCH");
+  return (
+    <form className="space-y-3" onSubmit={async (event) => {
+      event.preventDefault();
+      if (amount === null) { save.setError(["Isi alokasi budget AI."]); return; }
+      const result = await save.submit({ aiBudget: { accountId, amount } });
+      setSaved(result.ok);
+    }}>
+      <AmountInput label={`Budget AI per bulan di ${accountName}`} value={amount} onChange={setAmount} hint="Pembayaran langganan mengurangi sisa budget yang ditahan. Biaya bank dan dana titipan terpisah." />
+      <p className="text-sm text-muted">{enabled ? "Aktif. Perubahan alokasi berlaku untuk bulan ini dan bulan berikutnya; rencana bulan sebelumnya tetap tersimpan." : "Simpan untuk mengaktifkan budget bulanan mulai bulan ini. Histori transfer yang sudah ada tetap tersimpan."} Sisa budget dilepas untuk ditabung setelah bulan berakhir dan tagihannya selesai.</p>
+      <FormErrors errors={save.error} />
+      <Saved show={saved} />
+      <button type="submit" className={buttonClass.primary} disabled={save.pending}>{save.pending ? "Menyimpan…" : enabled ? "Simpan budget AI" : "Aktifkan budget AI bulanan"}</button>
+    </form>
+  );
+}
+
 export function DefaultSourceSetting({ accounts, current }: { accounts: { id: string; name: string }[]; current: string | null }) {
   const [value, setValue] = useState(current ?? accounts[0]?.id ?? "");
   const [saved, setSaved] = useState(false);

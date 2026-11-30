@@ -40,6 +40,7 @@ import {
   type Route,
 } from "./transfers";
 import { sqlRows } from "@/server/db/rows";
+import { syncAiBudgetPlans } from "./ai-budget";
 
 type OccurrenceType = "MONTHLY_INCOME" | "RECURRING_EXPENSE";
 
@@ -223,10 +224,14 @@ export async function syncCycleTargets(tx: OwnerTx, ownerId: string, now: Date):
   await syncMonthlyOccurrences(tx, ownerId, now);
   const cycles = await loadCycles(tx, ownerId);
   const reserve = await reserveAccountId(tx, ownerId);
+  const settings = await tx.select().from(monthlyAccountSetting).where(eq(monthlyAccountSetting.ownerId, ownerId));
   // Current targets per monthly account, dropped when this sync freezes a new one.
   const frozen: LoadedTargets = new Map();
   const blocked = new Set<string>();
   for (const cycle of cycles) {
+    const budgetStart = settings.find((setting) => setting.accountId === cycle.accountId)?.aiBudgetFirstCycle;
+    // Budget envelopes use a live per-account suggestion; legacy target snapshots remain historical.
+    if (budgetStart && cycle.cycleKey >= budgetStart) continue;
     const priorBlocked = blocked.has(cycle.accountId);
     if (!resolvedCycle(cycle)) blocked.add(cycle.accountId);
     if (priorBlocked || cycle.income?.status !== "CONFIRMED" || !resolvedCycle(cycle)) continue;
@@ -406,6 +411,8 @@ export async function resolveOccurrence(
     supersedesId: current?.id ?? null,
   });
 
+  await syncAiBudgetPlans(tx, ownerId, now);
+
   if (type === "MONTHLY_INCOME" && input.outcome === "NOT_RECEIVED") {
     // Income corrected to NOT_RECEIVED makes the cycle target non-actionable atomically.
     const route = await monthlyRoute(tx, ownerId, occurrence.accountId);
@@ -458,6 +465,8 @@ export type CycleView = {
 export async function listMonthlyCycles(tx: OwnerTx, ownerId: string, now: Date): Promise<CycleView[]> {
   await syncMonthlyOccurrences(tx, ownerId, now);
   const cycles = await loadCycles(tx, ownerId);
+  const budgetSettings = await tx.select({ accountId: monthlyAccountSetting.accountId, first: monthlyAccountSetting.aiBudgetFirstCycle })
+    .from(monthlyAccountSetting).where(eq(monthlyAccountSetting.ownerId, ownerId));
   const today = businessDateOf(now);
   const names = new Map((await tx.select({ id: account.id, name: account.displayName }).from(account).where(eq(account.ownerId, ownerId))).map((a) => [a.id, a.name]));
   const targetsByAccount: LoadedTargets = new Map();
@@ -491,13 +500,19 @@ export async function listMonthlyCycles(tx: OwnerTx, ownerId: string, now: Date)
     if (!resolvedCycle(cycle)) blocked.add(cycle.accountId);
     const target = targetsByAccount.get(cycle.accountId)!.find((t) => t.contextType === "BCA_CYCLE" && t.contextKey === cycle.cycleKey);
     const version = target?.version ?? null;
-    const { state, note } = cycleState({
+    const budgetStart = budgetSettings.find((setting) => setting.accountId === cycle.accountId)?.first;
+    const budgetEnabled = Boolean(budgetStart && cycle.cycleKey >= budgetStart);
+    const derived = cycleState({
       priorBlocked,
       income: cycle.income?.status ?? null,
       obligations: cycle.obligations.map((o) => o.status),
       target: version && { amount: version.amountMinor, isActionable: version.isActionable, retirementReason: version.retirementReason },
       linked: target?.linked ?? 0n,
     });
+    const { state, note } = budgetEnabled && derived.ready ? {
+      state: "COMPLETE" as const,
+      note: cycle.cycleKey < cycleKeyOf(today) ? "AI_BUDGET_RELEASED" as const : "AI_BUDGET_RETAINED" as const,
+    } : derived;
 
     const income = cycle.income && {
       occurrenceId: cycle.income.occurrence.id,
@@ -536,7 +551,7 @@ export async function listMonthlyCycles(tx: OwnerTx, ownerId: string, now: Date)
       income,
       obligations,
       target:
-        target && version
+        !budgetEnabled && target && version
           ? {
               id: target.id,
               amount: toIdrDecimal(version.amountMinor),

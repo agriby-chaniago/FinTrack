@@ -25,6 +25,7 @@ export const exportedTables = [
   { table: "account", orderBy: "sort_order, id" },
   { table: "account_activation_position", orderBy: "created_at, id" },
   { table: "monthly_account_setting", orderBy: "account_id" },
+  { table: "monthly_ai_budget", orderBy: "cycle_key, account_id" },
   { table: "special_expense_category", orderBy: "created_at, id" },
   { table: "external_subject", orderBy: "created_at, id" },
   { table: "external_holding", orderBy: "created_at, id" },

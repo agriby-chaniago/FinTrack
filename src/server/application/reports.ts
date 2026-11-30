@@ -303,6 +303,7 @@ export type DashboardTask =
   | { type: "SETTLEMENT"; mode: string; periodStart: string; normalEnd: string; draftId: string | null }
   | { type: "CONFIRM_INCOME" | "CONFIRM_OBLIGATION"; cycleKey: string; occurrenceId: string; name: string; label: string | null; expectedAmount: string | null; expectedDate: string | null }
   | { type: "TRANSFER"; targetId: string; route: string; amount: string; linked: string; remaining: string; transferNow: string; contextKey: string }
+  | { type: "BUDGET_TRANSFER"; sourceAccountId: string; destinationAccountId: string; route: string; transferNow: string; held: string; contextKey: string }
   | { type: "RECONCILE"; accountId: string; reason: string };
 
 /** DANA card: the open week shows known values only; living cost waits for settlement. */
@@ -378,8 +379,9 @@ export async function dashboard(tx: OwnerTx, ownerId: string, now: Date) {
       tasks.push({ type: "CONFIRM_OBLIGATION", cycleKey: cycle.cycleKey, occurrenceId: o.occurrenceId, name: o.name, label: o.label, expectedAmount: o.expectedAmount, expectedDate: o.expectedDate });
     }
   }
-  const suggestions = await transferSuggestions(tx, ownerId, { balances: overview.accounts, targets });
+  const suggestions = await transferSuggestions(tx, ownerId, { balances: overview.accounts, targets, cycles }, now);
   for (const target of targets) {
+    if (suggestions.some((suggestion) => suggestion.route.sourceAccountId === target.route.sourceAccountId && suggestion.budget)) continue;
     if (target.version?.isActionable && parseIdrDecimal(target.remaining) > 0n) {
       const suggestion = suggestions.find((s) => s.route.sourceAccountId === target.route.sourceAccountId);
       tasks.push({
@@ -393,6 +395,14 @@ export async function dashboard(tx: OwnerTx, ownerId: string, now: Date) {
         contextKey: target.contextKey,
       });
     }
+  }
+  for (const suggestion of suggestions) {
+    if (suggestion.budget && parseIdrDecimal(suggestion.transferNow) > 0n) tasks.push({
+      type: "BUDGET_TRANSFER", sourceAccountId: suggestion.route.sourceAccountId,
+      destinationAccountId: suggestion.route.destinationAccountId,
+      route: `${suggestion.sourceName} → ${overview.accounts.find((account) => account.id === suggestion.route.destinationAccountId)?.displayName ?? "Tabungan"}`,
+      transferNow: suggestion.transferNow, held: suggestion.budget.held, contextKey: suggestion.budget.cycleKey,
+    });
   }
   for (const prompt of overview.prompts) tasks.push({ type: "RECONCILE", accountId: prompt.accountId, reason: prompt.reason });
 
@@ -408,7 +418,7 @@ export async function dashboard(tx: OwnerTx, ownerId: string, now: Date) {
     tasks,
     accounts: overview.accounts,
     dana,
-    bca: { currentCycle, latestCompletedCycle },
+    bca: { currentCycle, latestCompletedCycle, budgets: suggestions.filter((suggestion) => suggestion.budget) },
     reserve: { monthToDate: month.reserve, specialOutflowMonthToDate: month.specialOutflow, month: month.month },
     external,
     chart: chartEligibility({

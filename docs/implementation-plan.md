@@ -180,6 +180,19 @@ Disetujui pemilik dan dicatat LOCKED di PRD; implementasi lokal untuk preview se
 - Laporan: hingga 12 bulan dengan query count tetap; lazy Chart.js, maksimal dua series, data pendamping, desktop/mobile dan reduced motion. Batasi chart historis sampai bulan terpilih.
 - Verifikasi lokal pada schema sampai `0013`: exact-sen conservation, immutable originals, stale/duplicate setup, retry, ownership, identitas tetap saat nama/default expense berubah, reserve growth, transfer dua arah, export consistency, page budgets, layout, history disclosure, dan kontrol chart. Rollback aplikasi tidak menghapus akun atau ledger yang dibuat melalui konfirmasi owner.
 
+## S24. Budget AI bulanan — 30 November 2026
+
+Mengikuti koreksi makna alokasi oleh pemilik pada PRD: Rp700.000 adalah budget per bulan; pembayaran AI mengurangi sisa yang ditahan, bukan mempertahankan saldo minimum tetap.
+
+- Migration additive `0014_monthly_ai_budget`: dua kolom nullable pada monthly setting dan tabel plan per account/bulan, beserta RLS, owner policy, dan grants runtime/backup. Nilai lama tidak diubah; budget tetap nonaktif sampai owner mengaktifkannya melalui Pengaturan. Migration hanya diterapkan melalui `pnpm db:migrate`.
+- `PATCH /api/v1/settings` menerima `aiBudget: { accountId, amount }`. Owner ledger lock menjaga perubahan alokasi dan materialisasi plan. Aktivasi berlaku mulai bulan berjalan; perubahan nominal memperbarui bulan berjalan/default berikutnya, sementara plan bulan sebelumnya tetap tersimpan. Operasi ini tidak membukukan uang.
+- `domain/ai-budget.ts` menghitung sisa, carry pending, pelepasan akhir bulan, kelebihan alokasi, dan kekurangan saldo dengan bigint. Application memakai actual efektif monthly income dan `SUBSCRIPTION`; bank fee dan dana titipan terpisah. Pending tidak diselesaikan secara otomatis.
+- Saran per route memakai saldo personal terbaru dikurangi seluruh sisa alokasi yang masih ditahan. Beranda, Rutinitas, task/digest, dan form transfer menggunakan perhitungan yang sama; prefill tidak lagi dibatasi nominal target historis pada route budget. Saran tetap tersedia ketika seluruh target lama terpenuhi.
+- Ledger/snapshot/target lama tetap utuh. Transfer aktual memenuhi target lama oldest-first; surplus budget mode tidak dibuat sebagai excess target lama. Siklus budget tidak membuat frozen target baru. Target yang sudah ada pada bulan aktivasi tetap dapat diaudit dalam riwayat, tanpa menjadi saran kedua pada kartu siklus aktif.
+- Ekspor menyertakan semua plan mentah dan row `BUDGET` dengan `PLAN_NOT_FLOW`; target account budget diberi penjelasan historis. Tidak ada penambahan pada total cashflow.
+- Pengujian lokal memakai Supabase sintetis terpisah: konservasi uang dan ownership, koreksi/void/late charge, pergantian bulan, plan lama immutable, RLS, query tetap saat riwayat bertambah, form browser, dan invalidasi tab prefetched pada production build. Hasil final dan batas rilis dicatat di [audit preview budget](audit/2026-11-30-ai-budget-preview.md).
+- Urutan rilis berikutnya: review owner → migration additive → deploy aplikasi → smoke baca → aktivasi budget oleh owner. Sebelum aktivasi, rollback aplikasi lama tetap memakai model legacy. Setelah aktivasi, rollback aplikasi tidak menghapus plan/ledger tetapi mengembalikan tampilan saran legacy; hentikan penggunaan saran itu sampai build budget dipulihkan. Jangan drop tabel/kolom, menghapus alokasi, atau mengubah transaksi untuk melakukan rollback.
+
 ## 7. Kontrak API
 
 - Base path `/api/v1`; internal keepalive berada di `/api/internal/keepalive` di luar versioning

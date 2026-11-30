@@ -139,6 +139,20 @@ Nama akun di UI:
 - **LOCKED:** Bagian utama Siklus bulanan di Rutinitas hanya bulan ini. Siklus sebelumnya berada dalam disclosure riwayat tertutup secara default, tetap dapat diselesaikan, dan terbuka bila task menautkan bulan lama. Menyembunyikan riwayat tidak menyelesaikan occurrence atau membukukan expense.
 - **LOCKED:** Chart Laporan menyediakan 3/6/12 bulan, pemasukan/pengeluaran atau reserve/pengeluaran, total/per-hari pada 4/8/12 settlement, serta batang kategori pengeluaran khusus. Nominal persis, label kelengkapan, data pendamping, eligibility threshold, reduced motion, dan aturan desktop/mobile tetap berlaku. Chart historis tidak memuat data setelah bulan yang dipilih.
 
+### Budget AI bulanan — keputusan pemilik 30 November 2026
+
+- **LOCKED:** Untuk alur budget AI, alokasi Rp700.000 adalah jatah per bulan, bukan saldo minimum permanen. Pembayaran langganan AI terkonfirmasi mengurangi sisa alokasi; contoh Rp700.000 − Rp200.000 = Rp500.000 yang masih ditahan.
+- **LOCKED:** Seluruh recurring expense berjenis `SUBSCRIPTION` pada account bulanan masuk budget langganan/AI; `BANK_FEE`, dana titipan, transfer, dan pengeluaran lainnya tidak masuk pemakaian budget AI. Koreksi/void memakai actual efektif, bukan menjumlahkan versi histori.
+- **LOCKED:** Budget aktif menggunakan alokasi tersendiri per `cycle_key` Asia/Jakarta. Selama bulan berjalan, sisa budget tetap ditahan meskipun seluruh tagihan selesai lebih awal. Setelah bulan berakhir dan seluruh tagihan bulan tersebut resolved, sisa dilepas ke saran transfer. Pending tidak otomatis menjadi `NOT_CHARGED`.
+- **LOCKED:** Budget bulan baru didanai hanya oleh monthly income berstatus `CONFIRMED`; tidak mengambil sisa budget bulan lalu sebagai alokasi bulan baru. Alokasi lama yang masih memiliki tagihan pending tetap ditahan terpisah. Mengubah nominal berlaku pada bulan berjalan dan berikutnya, tidak menimpa rencana bulan sebelumnya.
+- **LOCKED:** Saran BCA budget dihitung dinamis: `max(0, saldo personal tercatat − total sisa budget yang masih ditahan)`. Historical transfer target tidak membatasi nilai ini. Dana titipan tetap dikecualikan. Bank fee pending, prior-cycle lama sebelum aktivasi yang belum resolved, budget habis dengan tagihan pending, dan selisih saldo menghasilkan penjelasan penahanan saran.
+- **LOCKED:** Beranda/Rutinitas/form transfer memakai satu saran per route BCA. Tampilkan alokasi, pemakaian, sisa budget, carry pending, dan saran yang sama. Mutasi berhasil me-refresh cache/prefetch; saldo sumber adalah catatan FinTrack, tanpa klaim sinkronisasi bank.
+- **LOCKED:** Target/versi/alokasi/ledger lama tidak dihapus atau diubah saat aktivasi. Transfer baru memenuhi sisa target lama secara oldest-first; kelebihannya tetap menjadi transfer saving aktual tanpa ditempelkan sebagai excess target lama. Budget baru tidak membuat frozen saving target; penyelesaian siklus berdasarkan income/tagihan, sedangkan saran transfer berdasarkan budget dan saldo terbaru.
+- **LOCKED:** Legacy retained floor tetap tersedia untuk kompatibilitas. Owner mengaktifkan budget bulanan secara eksplisit melalui Pengaturan; default migrasi tidak mengaktifkan alur baru atau memisahkan/memindahkan uang. DANA tetap memakai aturan settlement yang sudah ada.
+- **LOCKED:** Rencana budget adalah `PLAN_NOT_FLOW`, bukan income/expense/transfer. Deploy dan page load tidak membuat transaksi atau mengubah saldo. Plan dibuat oleh aktivasi/perubahan budget dan mutasi monthly occurrence; pembacaan bulan baru dapat memproyeksikan plan sampai mutasi pertama menyimpannya.
+
+Aturan ini mengganti penggunaan retained floor tetap dan batas outstanding target pada alur budget yang diaktifkan, sebagaimana pemilik mengoreksi makna Rp700.000 pada 30 November. Aturan legacy di bawah tetap menjelaskan histori dan rekening yang belum mengaktifkan budget.
+
 ### Pemisahan konsep
 
 FinTrack membedakan tiga dimensi:

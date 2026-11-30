@@ -15,6 +15,8 @@ import type { LedgerEntryDraft, LedgerLeg } from "@/server/domain/ledger";
 
 import { requireActiveCashAccounts } from "./accounts";
 import { accountBalances, postLedgerEntry, type AccountBalanceView, type CutoverDayAnswer, type PostResult } from "./ledger";
+import { aiBudgetViews, type AiBudgetView } from "./ai-budget";
+import type { CycleView } from "./monthly";
 
 export type Route = { sourceAccountId: string; destinationAccountId: string };
 export type RouteKind = "DANA" | "BCA";
@@ -199,6 +201,14 @@ export async function allocatePersonalComponent(
     await insertAllocation(tx, ownerId, entryId, target.id, take, 1);
     left -= take;
     if (left === 0n) return;
+  }
+
+  if (kind === "BCA") {
+    const [setting] = await tx.select().from(monthlyAccountSetting)
+      .where(and(eq(monthlyAccountSetting.ownerId, ownerId), eq(monthlyAccountSetting.accountId, route.sourceAccountId)));
+    // Fill historical targets, then keep the budget surplus unallocated. Its
+    // actual ledger transfer still counts as saving; it is not an exceeded old plan.
+    if (setting?.aiBudgetFirstCycle && cycleKeyOf(date) >= setting.aiBudgetFirstCycle) return;
   }
 
   if (actionable.length > 0) {
@@ -430,7 +440,8 @@ export async function closeTarget(tx: OwnerTx, ownerId: string, targetId: string
 export async function transferSuggestions(
   tx: OwnerTx,
   ownerId: string,
-  loaded: { balances?: AccountBalanceView[]; targets?: TargetView[] } = {},
+  loaded: { balances?: AccountBalanceView[]; targets?: TargetView[]; cycles?: CycleView[] } = {},
+  now: Date = new Date(),
 ) {
   const reserve = await reserveAccountId(tx, ownerId);
   const accounts = loaded.balances ?? (await accountBalances(tx, ownerId)).accounts;
@@ -438,6 +449,9 @@ export async function transferSuggestions(
   const floors = await tx.select().from(monthlyAccountSetting).where(eq(monthlyAccountSetting.ownerId, ownerId));
   const daily = new Set((await tx.select({ id: dailyIncomeRule.accountId }).from(dailyIncomeRule).where(eq(dailyIncomeRule.ownerId, ownerId))).map((r) => r.id));
   const monthly = new Set((await tx.select({ id: monthlyIncomeRule.accountId }).from(monthlyIncomeRule).where(eq(monthlyIncomeRule.ownerId, ownerId))).map((r) => r.id));
+  const enabled = floors.some((setting) => setting.aiBudgetMonthlyMinor !== null);
+  const cycles = enabled ? loaded.cycles ?? await (await import("./monthly")).listMonthlyCycles(tx, ownerId, now) : [];
+  const budgets = enabled ? await aiBudgetViews(tx, ownerId, floors, cycles, now) : new Map<string, AiBudgetView>();
   const suggestions = [];
   for (const balance of accounts) {
     if (balance.id === reserve) continue;
@@ -447,10 +461,12 @@ export async function transferSuggestions(
     const outstanding = targets
       .filter((target) => target.route.sourceAccountId === balance.id && target.route.destinationAccountId === reserve)
       .reduce((sum, target) => sum + parseIdrDecimal(target.remaining), 0n);
-    const floor = kind === "BCA" ? (floors.find((row) => row.accountId === balance.id)?.retainedBalanceFloorMinor ?? 0n) : 0n;
+    const budget = kind === "BCA" ? budgets.get(balance.id) : undefined;
+    const floor = budget ? parseIdrDecimal(budget.held) : kind === "BCA" ? (floors.find((row) => row.accountId === balance.id)?.retainedBalanceFloorMinor ?? 0n) : 0n;
     const available = parseIdrDecimal(balance.personal) - floor;
     const liquidity = available > 0n ? available : 0n;
-    const transferNow = outstanding < liquidity ? outstanding : liquidity;
+    const blockedReason = budget ? balance.status === "DISCREPANCY" ? "BALANCE_DISCREPANCY" as const : budget.blockedReason : null;
+    const transferNow = budget ? blockedReason ? 0n : liquidity : outstanding < liquidity ? outstanding : liquidity;
     suggestions.push({
       kind,
       route,
@@ -459,6 +475,10 @@ export async function transferSuggestions(
       transferNow: toIdrDecimal(transferNow),
       /** Outstanding targets exceed what the source can currently cover. */
       liquidityWarning: outstanding > liquidity,
+      budget: budget ? {
+        ...budget, blockedReason, available: toIdrDecimal(liquidity),
+        shortfall: toIdrDecimal(floor > parseIdrDecimal(balance.personal) ? floor - parseIdrDecimal(balance.personal) : 0n),
+      } : null,
     });
   }
   return suggestions;

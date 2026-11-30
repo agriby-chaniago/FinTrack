@@ -3,14 +3,16 @@
 import { useState } from "react";
 
 import { AmountInput } from "@/components/amount-input";
+import { AiBudgetCard } from "@/components/ai-budget-card";
 import { Checkbox, DateField, SelectField, TextArea } from "@/components/form";
 import { RecordingForm } from "@/components/recording-form";
 import { Alert, buttonClass, Money } from "@/components/ui";
 import { todayInJakarta } from "@/lib/api-client";
 import { money } from "@/lib/format";
 import type { RecordingContext } from "@/server/application/recording-context";
+import type { AiBudgetAdvice } from "@/server/application/ai-budget";
 
-type RouteHint = { sourceAccountId: string; destinationAccountId: string; outstanding: string; transferNow: string };
+type RouteHint = { sourceAccountId: string; destinationAccountId: string; outstanding: string; transferNow: string; budget?: AiBudgetAdvice | null };
 type Component = { subjectId: string; amount: string | null };
 
 export function TransferForm(props: {
@@ -77,7 +79,8 @@ export function TransferForm(props: {
         />
         <SelectField label="Ke" value={destination} onChange={setDestination} options={context.accounts.filter((a) => a.id !== source).map((a) => ({ value: a.id, label: a.name }))} />
       </div>
-      {hint && hint.outstanding !== "0" ? (
+      {hint?.budget ? <AiBudgetCard sourceName={context.accounts.find((account) => account.id === source)?.name ?? "BCA"} budget={hint.budget} transferNow={hint.transferNow} /> : null}
+      {hint && !hint.budget && hint.outstanding !== "0" ? (
         <Alert tone="info">
           Sisa saran transfer <Money value={hint.outstanding} />, bisa ditransfer sekarang <Money value={hint.transferNow} />.
         </Alert>

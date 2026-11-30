@@ -70,6 +70,7 @@ type KeyedTask =
   | { type: "SETTLEMENT" }
   | { type: "CONFIRM_INCOME" | "CONFIRM_OBLIGATION"; occurrenceId: string }
   | { type: "TRANSFER"; targetId: string }
+  | { type: "BUDGET_TRANSFER"; sourceAccountId: string; destinationAccountId: string }
   | { type: "RECONCILE"; accountId: string };
 
 /** Stable identity of a Perlu dilakukan task, so the right row animates when it leaves. */
@@ -82,6 +83,8 @@ export function taskKey(task: KeyedTask): string {
       return `occurrence:${task.occurrenceId}`;
     case "TRANSFER":
       return `target:${task.targetId}`;
+    case "BUDGET_TRANSFER":
+      return `budget-transfer:${task.sourceAccountId}:${task.destinationAccountId}`;
     case "RECONCILE":
       return `reconcile:${task.accountId}`;
   }
@@ -91,6 +94,7 @@ type TitledTask =
   | { type: "SETTLEMENT"; mode: string }
   | { type: "CONFIRM_INCOME" | "CONFIRM_OBLIGATION"; name: string }
   | { type: "TRANSFER"; route: string }
+  | { type: "BUDGET_TRANSFER"; route: string }
   | { type: "RECONCILE"; accountId: string };
 
 /** The one title of a Perlu dilakukan task, for Beranda and the Telegram digest. */
@@ -103,6 +107,7 @@ export function taskTitle(task: TitledTask, accountName: (id: string) => string)
     case "CONFIRM_OBLIGATION":
       return `Konfirmasi ${task.name}`;
     case "TRANSFER":
+    case "BUDGET_TRANSFER":
       return `Transfer ${task.route}`;
     case "RECONCILE":
       return `Periksa saldo ${accountName(task.accountId)}`;

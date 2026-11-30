@@ -13,7 +13,11 @@ const clients = testClients();
 let user: Awaited<ReturnType<typeof createAuthUser>>;
 let reserveId: string;
 const today = () => businessDateOf(new Date());
-const past = () => new Date(new Date(`${today()}T00:00:00Z`).getTime() - 45 * 86_400_000).toISOString().slice(0, 10);
+// Always include the preceding monthly cycle, even on the last day of a month.
+const past = () => {
+  const first = new Date(`${today().slice(0, 7)}-01T00:00:00Z`);
+  return new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() - 1, 0)).toISOString().slice(0, 10);
+};
 
 test.beforeAll(async () => { user = await createAuthUser(clients.authAdmin, "e2e-features"); });
 test.beforeEach(async () => {

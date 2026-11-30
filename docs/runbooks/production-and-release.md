@@ -42,6 +42,18 @@ For every change that reaches production:
 7. **Deploy** the same commit to Production (promote the checked Preview or push to the production branch).
 8. **Production smoke check** (§3).
 
+### Existing database with CLI admin authentication
+
+If the database password is unavailable but Supabase CLI is authenticated with admin query access, use the same trusted runner:
+
+```bash
+pnpm db:migrate --supabase-project-ref=<exact-project-ref>
+```
+
+This explicit argument selects the CLI path even if `.env.local` contains a local database URL. It only upgrades a database with an existing Drizzle journal; initial bootstrap still uses `ADMIN_DATABASE_URL`. The CLI must support `supabase db query --remote --output json` and have `database_read`/`database_write` access to the selected project. Authentication stays in the CLI/keychain; no role or password is created, changed, or stored by this path.
+
+The runner checks every applied hash/timestamp against the committed journal, sends pending SQL and journal inserts in one transaction, rechecks the journal under an advisory lock, and verifies all committed hashes afterward. A changed/divergent journal stops the migration. Lock wait is limited to 5 seconds and each statement to 60 seconds. Repeating a completed upgrade applies zero migrations. Keep the other release and smoke requirements above; never run application test suites against production.
+
 ## 3. Smoke check
 
 - `/login` loads over HTTPS; signing in lands on Beranda with the recorded personal cash.

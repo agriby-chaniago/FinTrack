@@ -8,8 +8,8 @@ import { runAsPageOwner } from "@/server/auth/page-owner";
 
 import { TransferForm } from "./transfer-form";
 
-export default async function TransferPage({ searchParams }: { searchParams: Promise<{ target?: string }> }) {
-  const { target: targetId } = await searchParams;
+export default async function TransferPage({ searchParams }: { searchParams: Promise<{ target?: string; source?: string; destination?: string }> }) {
+  const { target: targetId, source, destination } = await searchParams;
   const result = await runAsPageOwner(async (tx, { ownerId }) => {
     const targets = await listTargets(tx, ownerId);
     return { context: await recordingContext(tx, ownerId), targets, suggestions: await transferSuggestions(tx, ownerId, { targets }) };
@@ -18,7 +18,12 @@ export default async function TransferPage({ searchParams }: { searchParams: Pro
   const { context, targets, suggestions } = result.value;
   const target = targets.find((t) => t.id === targetId && t.version?.isActionable) ?? null;
   let prefill: { sourceAccountId: string; destinationAccountId: string; amount: string | null } | null = null;
-  if (target) {
+  const budgetRoute = suggestions.find((suggestion) => suggestion.budget &&
+    ((suggestion.route.sourceAccountId === source && suggestion.route.destinationAccountId === destination) ||
+     (target && suggestion.route.sourceAccountId === target.route.sourceAccountId && suggestion.route.destinationAccountId === target.route.destinationAccountId)));
+  if (budgetRoute) {
+    prefill = { ...budgetRoute.route, amount: parseIdrDecimal(budgetRoute.transferNow) > 0n ? budgetRoute.transferNow : null };
+  } else if (target) {
     const now = suggestions.find((s) => s.route.sourceAccountId === target.route.sourceAccountId)?.transferNow ?? "0";
     const remaining = parseIdrDecimal(target.remaining);
     const capped = parseIdrDecimal(now) < remaining ? parseIdrDecimal(now) : remaining;
@@ -31,7 +36,7 @@ export default async function TransferPage({ searchParams }: { searchParams: Pro
       <TransferForm
         context={context}
         prefill={prefill}
-        routeHints={suggestions.map((s) => ({ sourceAccountId: s.route.sourceAccountId, destinationAccountId: s.route.destinationAccountId, outstanding: s.outstanding, transferNow: s.transferNow }))}
+        routeHints={suggestions.map((s) => ({ sourceAccountId: s.route.sourceAccountId, destinationAccountId: s.route.destinationAccountId, outstanding: s.outstanding, transferNow: s.transferNow, budget: s.budget }))}
       />
     </>
   );

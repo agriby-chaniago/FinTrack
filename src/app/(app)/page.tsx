@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { AccountTile } from "@/components/account-tile";
+import { AiBudgetCard } from "@/components/ai-budget-card";
 import { CountUpMoney } from "@/components/count-up-money";
 import { AnimatedItem } from "@/components/motion";
 import { RollingMoney } from "@/components/rolling-money";
@@ -28,6 +29,8 @@ function taskView(task: DashboardTask, accountName: (id: string) => string): { h
       return { href: `/rutinitas?bulan=${task.cycleKey}#siklus-${task.cycleKey}`, title: taskTitle(task, accountName), detail: `${formatCycle(task.cycleKey)}${task.expectedDate ? ` · perkiraan ${formatDate(task.expectedDate)}` : ""}`, tag: task.label ? occurrenceTagLabel[task.label] : undefined };
     case "TRANSFER":
       return { href: `/catat/transfer?target=${task.targetId}`, title: taskTitle(task, accountName), detail: `Sisa saran ${money(task.remaining)} · bisa ditransfer sekarang ${money(task.transferNow)}` };
+    case "BUDGET_TRANSFER":
+      return { href: `/catat/transfer?source=${task.sourceAccountId}&destination=${task.destinationAccountId}`, title: taskTitle(task, accountName), detail: `Saran terbaru ${money(task.transferNow)} · dana AI ditahan ${money(task.held)}` };
     case "RECONCILE":
       return { href: `/akun/${task.accountId}#rekonsiliasi`, title: taskTitle(task, accountName), detail: "Konfirmasi saldo sesuai aplikasi bank" };
   }
@@ -143,6 +146,12 @@ export default async function BerandaPage() {
           </AnimatedItem>
         ))}
       </TaskSection>
+
+      {data.bca.budgets.length > 0 ? (
+        <section aria-label="Budget AI bulanan" className="grid gap-4 md:grid-cols-2">
+          {data.bca.budgets.map((suggestion) => suggestion.budget ? <AiBudgetCard key={suggestion.route.sourceAccountId} sourceName={suggestion.sourceName} budget={suggestion.budget} transferNow={suggestion.transferNow} transferHref={`/catat/transfer?source=${suggestion.route.sourceAccountId}&destination=${suggestion.route.destinationAccountId}`} /> : null)}
+        </section>
+      ) : null}
 
       <section aria-labelledby="accounts-title">
         <SectionTitle icon="wallet">
