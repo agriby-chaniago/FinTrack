@@ -19,7 +19,7 @@ import { listCategories } from "@/server/application/events";
 import { listRecurringRules } from "@/server/application/monthly";
 import { getOnboardingState } from "@/server/application/onboarding";
 import { recordingContext } from "@/server/application/recording-context";
-import { getSettings } from "@/server/application/settings";
+import { getSettings, updateSettings } from "@/server/application/settings";
 import { readExportSnapshot } from "@/server/application/export";
 import { readExportAnalysis } from "@/server/application/export-analysis";
 import { businessDateOf, cycleKeyOf } from "@/lib/business-time";
@@ -89,11 +89,11 @@ describe("query budget per page (grows with neither weeks nor months)", () => {
       "Rutinitas",
       40,
       async (tx, o) => {
-        await listMonthlyCycles(tx, o, now);
+        const cycles = await listMonthlyCycles(tx, o, now);
         const targets = await listTargets(tx, o);
         await settlementRouter(tx, o, now);
         await settlementHistory(tx, o);
-        await transferSuggestions(tx, o, { targets });
+        await transferSuggestions(tx, o, { targets, cycles }, now);
         await dailyIncomeView(tx, o, now);
       },
     ],
@@ -123,4 +123,40 @@ describe("query budget per page (grows with neither weeks nor months)", () => {
       expect(count).toBeLessThanOrEqual(budget);
     });
   }
+
+  it("budget-enabled home, routines and transfer form keep fixed query counts with two more years of history", async () => {
+    await withOwnerDb(db, { sub: user.id }, (tx, p) => updateSettings(tx, p.ownerId, { aiBudget: { accountId: owner.accountIds.monthly, amount: "700000" } }, now));
+    const loads: [string, number, (tx: OwnerTx, o: string, at: Date) => Promise<unknown>][] = [
+      ["Beranda budget", 44, (tx, o, at) => dashboard(tx, o, at)],
+      ["Rutinitas budget", 40, async (tx, o, at) => {
+        const cycles = await listMonthlyCycles(tx, o, at);
+        const targets = await listTargets(tx, o);
+        await settlementRouter(tx, o, at);
+        await settlementHistory(tx, o);
+        await dailyIncomeView(tx, o, at);
+        await transferSuggestions(tx, o, { targets, cycles }, at);
+      }],
+      ["Form transfer budget", 44, async (tx, o, at) => {
+        const targets = await listTargets(tx, o);
+        await recordingContext(tx, o);
+        await transferSuggestions(tx, o, { targets }, at);
+      }],
+    ];
+    const future = new Date(now);
+    future.setUTCFullYear(future.getUTCFullYear() + 2);
+    const counts: number[] = [];
+    for (const [name, budget, load] of loads) {
+      const count = await measure((tx, o) => load(tx, o, now));
+      console.log(`query budget ${name}: ${count}/${budget}`);
+      expect(count).toBeLessThanOrEqual(budget);
+      counts.push(count);
+    }
+    // Warm lazy new-month occurrences outside the measured read, just like the page loop above.
+    await withOwnerDb(db, { sub: user.id }, (tx, p) => listMonthlyCycles(tx, p.ownerId, future));
+    for (const [i, [name, budget, load]] of loads.entries()) {
+      const count = await measure((tx, o) => load(tx, o, future));
+      console.log(`query budget ${name} +24 months: ${count}/${budget}`);
+      expect(count).toBe(counts[i]);
+    }
+  });
 });

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AiBudgetCard } from "@/components/ai-budget-card";
 import { redirect } from "next/navigation";
 
 import { ResolveFlash } from "@/components/resolve-flash";
@@ -39,14 +40,16 @@ export default async function RutinitasPage({ searchParams }: { searchParams: Pr
     const router = await settlementRouter(tx, ownerId, now);
     const history = await settlementHistory(tx, ownerId);
     const daily = await dailyIncomeView(tx, ownerId, now);
-    return { router, history, cycles, targets, suggestions: await transferSuggestions(tx, ownerId, { targets }), daily };
+    return { router, history, cycles, targets, suggestions: await transferSuggestions(tx, ownerId, { targets, cycles }, now), daily };
   });
   if (result.status !== "OWNER") redirect("/login");
   const { router, history, cycles, targets, suggestions, daily } = result.value;
   const currentCycle = cycleKeyOf(businessDateOf(now));
   const currentCycles = cycles.filter((cycle) => cycle.cycleKey === currentCycle);
   const previousCycles = cycles.filter((cycle) => cycle.cycleKey < currentCycle);
-  const openTargets = targets.filter((t) => t.version?.isActionable && parseIdrDecimal(t.remaining) > 0n);
+  const budgetSources = new Set(suggestions.filter((suggestion) => suggestion.budget).map((suggestion) => suggestion.route.sourceAccountId));
+  const openTargets = targets.filter((t) => !budgetSources.has(t.route.sourceAccountId) && t.version?.isActionable && parseIdrDecimal(t.remaining) > 0n);
+  const budgetTransferAvailable = suggestions.some((s) => s.budget && parseIdrDecimal(s.transferNow) > 0n);
   const doneTargets = targets.filter((t) => !openTargets.includes(t) && t.version).reverse().slice(0, 8);
   const recent = [...history].reverse().slice(0, 8);
   const maxLiving = recent.reduce((max, row) => (parseIdrDecimal(row.livingExpense) > max ? parseIdrDecimal(row.livingExpense) : max), 1n);
@@ -135,7 +138,9 @@ export default async function RutinitasPage({ searchParams }: { searchParams: Pr
         </SectionTitle>
         {suggestions.length > 0 ? (
           <div className="mb-3 grid gap-3 md:grid-cols-2">
-            {suggestions.map((s) => (
+            {suggestions.map((s) => s.budget ? (
+              <AiBudgetCard key={s.route.sourceAccountId} sourceName={s.sourceName} budget={s.budget} transferNow={s.transferNow} transferHref={`/catat/transfer?source=${s.route.sourceAccountId}&destination=${s.route.destinationAccountId}`} />
+            ) : (
               <Card key={s.route.sourceAccountId}>
                 <p className="font-medium">{s.sourceName} → reserve</p>
                 <dl className="mt-2">
@@ -152,7 +157,7 @@ export default async function RutinitasPage({ searchParams }: { searchParams: Pr
           </div>
         ) : null}
         {openTargets.length === 0 ? (
-          <EmptyState title="Tidak ada transfer yang menunggu" />
+          budgetTransferAvailable ? null : <EmptyState title="Tidak ada transfer yang menunggu" />
         ) : (
           <ul className="cascade space-y-3">
             {openTargets.map((target) => (
@@ -200,7 +205,7 @@ export default async function RutinitasPage({ searchParams }: { searchParams: Pr
                   </span>
                   <span className="flex items-center gap-2">
                     <Money value={target.linked} />
-                    <Tag tone={target.progress === "CLOSED" ? "neutral" : "success"}>
+                    <Tag tone={target.progress === "CLOSED" ? "neutral" : parseIdrDecimal(target.remaining) > 0n ? "review" : "success"}>
                       {target.version?.retirementReason === "INCOME_NOT_RECEIVED" ? "Tidak ada saran" : progressLabel[target.progress]}
                     </Tag>
                   </span>

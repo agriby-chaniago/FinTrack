@@ -91,10 +91,32 @@ export const monthlyAccountSetting = fintrack.table(
       .references(() => account.id),
     ownerId: ownerId(),
     retainedBalanceFloorMinor: minor("retained_balance_floor_minor").notNull(),
+    /** Opt-in monthly subscription budget; the legacy floor stays intact for rollback. */
+    aiBudgetMonthlyMinor: minor("ai_budget_monthly_minor"),
+    aiBudgetFirstCycle: text("ai_budget_first_cycle"),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [check("monthly_account_setting_floor_check", sql`${t.retainedBalanceFloorMinor} >= 0`)],
+  (t) => [
+    check("monthly_account_setting_floor_check", sql`${t.retainedBalanceFloorMinor} >= 0`),
+    check("monthly_account_setting_ai_budget_check", sql`(${t.aiBudgetMonthlyMinor} is null and ${t.aiBudgetFirstCycle} is null) or (${t.aiBudgetMonthlyMinor} is not null and ${t.aiBudgetFirstCycle} is not null and ${t.aiBudgetMonthlyMinor} >= 0 and ${t.aiBudgetFirstCycle} ~ ${sql.raw(cyclePattern)})`),
+  ],
 );
+
+/** Per-month budget plans, never income, expenses, transfers, or physical money. */
+export const monthlyAiBudget = fintrack.table("monthly_ai_budget", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ownerId: ownerId(),
+  accountId: uuid("account_id").notNull().references(() => account.id),
+  cycleKey: text("cycle_key").notNull(),
+  amountMinor: minor("amount_minor").notNull(),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("monthly_ai_budget_account_cycle_uq").on(t.accountId, t.cycleKey),
+  check("monthly_ai_budget_cycle_check", sql.raw(`cycle_key ~ ${cyclePattern}`)),
+  check("monthly_ai_budget_amount_check", sql`${t.amountMinor} >= 0`),
+  index("monthly_ai_budget_owner_idx").on(t.ownerId),
+]);
 
 export const externalSubject = fintrack.table(
   "external_subject",

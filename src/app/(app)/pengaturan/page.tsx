@@ -16,6 +16,7 @@ import { runAsPageOwner } from "@/server/auth/page-owner";
 import { ExportDownloads } from "./export-downloads";
 import {
   AddSubscriptionForm,
+  AiBudgetSetting,
   CategoryRow,
   DailyIncomeSetting,
   DefaultSourceSetting,
@@ -138,10 +139,13 @@ export default async function PengaturanPage() {
 
       {settings.retainedFloors.length > 0 ? (
         <Card>
-          <SectionTitle>Saldo minimum ditahan</SectionTitle>
+          <SectionTitle>Budget AI bulanan</SectionTitle>
           <div className="space-y-4">
             {settings.retainedFloors.map((floor) => (
-              <FloorSetting key={floor.accountId} accountId={floor.accountId} accountName={floor.accountName} floor={floor.retainedBalanceFloor} />
+              <div key={floor.accountId} className="space-y-4">
+                <AiBudgetSetting key={`${floor.accountId}:${floor.aiBudgetFirstCycle ?? "inactive"}`} accountId={floor.accountId} accountName={floor.accountName} amount={floor.aiBudgetMonthly ?? floor.retainedBalanceFloor} enabled={floor.aiBudgetMonthly !== null} />
+                {floor.aiBudgetMonthly === null ? <details className="border-t border-border pt-3"><summary className="min-h-11 cursor-pointer text-sm font-medium">Pengaturan saldo minimum sebelumnya</summary><FloorSetting accountId={floor.accountId} accountName={floor.accountName} floor={floor.retainedBalanceFloor} /></details> : null}
+              </div>
             ))}
           </div>
         </Card>

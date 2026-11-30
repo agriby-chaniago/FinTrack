@@ -33,7 +33,7 @@ export type CycleState =
   | "PARTIALLY_TRANSFERRED"
   | "COMPLETE";
 
-export type CycleNote = "NO_TRANSFER_NEEDED" | "EXCEEDS_SUGGESTION" | "NO_AUTOMATIC_SUGGESTION" | "TARGET_CLOSED" | null;
+export type CycleNote = "NO_TRANSFER_NEEDED" | "EXCEEDS_SUGGESTION" | "NO_AUTOMATIC_SUGGESTION" | "TARGET_CLOSED" | "AI_BUDGET_RETAINED" | "AI_BUDGET_RELEASED" | null;
 
 /**
  * Deterministic, mutually exclusive cycle state (PRD precedence table,

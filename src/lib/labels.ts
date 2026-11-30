@@ -23,6 +23,8 @@ export const cycleNoteLabel: Record<string, string> = {
   EXCEEDS_SUGGESTION: "Transfer melebihi saran",
   NO_AUTOMATIC_SUGGESTION: "Tidak ada saran transfer otomatis",
   TARGET_CLOSED: "Target ditutup",
+  AI_BUDGET_RETAINED: "Tagihan selesai; sisa budget ditahan sampai akhir bulan",
+  AI_BUDGET_RELEASED: "Sisa budget bulan ini sudah tersedia untuk ditabung",
 };
 
 export const progressLabel: Record<string, string> = {

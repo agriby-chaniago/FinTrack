@@ -78,6 +78,7 @@ describe("taskKey", () => {
     expect(taskKey({ type: "CONFIRM_INCOME", occurrenceId: "o1" })).toBe("occurrence:o1");
     expect(taskKey({ type: "CONFIRM_OBLIGATION", occurrenceId: "o2" })).toBe("occurrence:o2");
     expect(taskKey({ type: "TRANSFER", targetId: "t1" })).toBe("target:t1");
+    expect(taskKey({ type: "BUDGET_TRANSFER", sourceAccountId: "a1", destinationAccountId: "a2" })).toBe("budget-transfer:a1:a2");
     expect(taskKey({ type: "RECONCILE", accountId: "a1" })).toBe("reconcile:a1");
   });
 });
@@ -90,6 +91,7 @@ describe("taskTitle", () => {
     expect(taskTitle({ type: "CONFIRM_INCOME", name: "Income bulanan" }, name)).toBe("Konfirmasi income bulanan");
     expect(taskTitle({ type: "CONFIRM_OBLIGATION", name: "Langganan" }, name)).toBe("Konfirmasi Langganan");
     expect(taskTitle({ type: "TRANSFER", route: "BCA → Jago" }, name)).toBe("Transfer BCA → Jago");
+    expect(taskTitle({ type: "BUDGET_TRANSFER", route: "BCA → Jago" }, name)).toBe("Transfer BCA → Jago");
     expect(taskTitle({ type: "RECONCILE", accountId: "a1" }, name)).toBe("Periksa saldo BCA");
   });
 });

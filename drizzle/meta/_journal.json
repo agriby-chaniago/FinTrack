@@ -99,6 +99,13 @@
       "when": 1790875906709,
       "tag": "0013_reminder_delivery",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796009159157,
+      "tag": "0014_monthly_ai_budget",
+      "breakpoints": true
     }
   ]
 }
