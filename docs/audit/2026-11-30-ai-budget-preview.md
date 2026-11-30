@@ -51,3 +51,9 @@ Smoke preview production build lulus pada Beranda, Rutinitas, form transfer, dan
 Preview berada di `http://127.0.0.1:3360`. Review owner dilakukan sebelum commit/deploy. Rilis berikutnya memerlukan migration additive `0014` melalui `pnpm db:migrate` sebelum aplikasi baru melayani request. Aktivasi dilakukan setelah versi baru tersedia dan smoke baca berhasil; migration/deploy tidak mengaktifkan budget otomatis.
 
 Sebelum aktivasi, rollback aplikasi tetap memakai perilaku legacy. Setelah aktivasi, aplikasi lama masih membaca ledger yang sama tetapi sarannya kembali memakai floor/target legacy; jangan mengikuti saran versi lama sampai build budget dipulihkan. Rollback tidak boleh menghapus tabel/plan, target/alokasi, snapshot, atau ledger. Tidak ada kontraksi schema maupun perubahan data production dalam pekerjaan preview ini.
+
+**Dukungan runner saat persiapan rilis**
+
+Sesudah owner menyetujui rilis, runner ditambah opsi eksplisit `pnpm db:migrate --supabase-project-ref=<ref>` untuk autentikasi admin CLI yang tersedia tanpa password PostgreSQL. Jalur ini mempertahankan file/hash/timestamp Drizzle, memeriksa prefix jurnal, mengunci dan memeriksa ulang jurnal, lalu mengirim DDL beserta pencatatan migrasi dalam satu transaksi. Verifikasi ulang memastikan seluruh hash sesuai; retry selesai tidak menulis migrasi lagi. Tidak ada role atau password yang diubah. Jalur koneksi admin lama tetap dipakai oleh bootstrap dan CI.
+
+Lint, typecheck, build, 237 unit dan 177 tes database lokal lulus setelah penambahan ini. Tes tambahan menolak history yang berubah, membuktikan no-op pada replay, dan memastikan DDL serta journal ikut rollback ketika statement gagal. Persiapan ini tidak mengubah kode aplikasi yang sudah direview; status rilis production dicatat terpisah setelah deployment.
