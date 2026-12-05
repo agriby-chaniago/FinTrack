@@ -87,6 +87,7 @@ export function reversalDraft(entry: LoadedEntry): LedgerEntryDraft {
     movementType: entry.movementType as MovementType | null,
     correctionRole: "REVERSAL",
     correctsEntryId: entry.id,
+    ...(entry.sourceType === "BALANCE_CONFIRMATION" ? { sourceType: entry.sourceType, sourceId: entry.sourceId } : {}),
     legs: entry.legs.map((leg) => ({
       accountId: leg.accountId,
       physicalEffect: -leg.physicalEffectMinor,
@@ -121,7 +122,12 @@ async function replacementFor(
       if (entry.eventClass === "OTHER_EXPENSE" && (await weeklySettlementAccountIds(tx, ownerId)).has(accountId)) {
         throw new ApiError("VALIDATION_FAILED", { issues: ["USE_SPECIAL_EXPENSE_FOR_WEEKLY_ACCOUNT"] });
       }
-      return { draft: otherEventDraft(entry.kind as "INCOME" | "EXPENSE", accountId, amount, input.businessDate), categoryId: null };
+      const draft = otherEventDraft(entry.kind as "INCOME" | "EXPENSE", accountId, amount, input.businessDate);
+      // A correction on the same account still resolves the original observation.
+      const source = entry.sourceType === "BALANCE_CONFIRMATION" && accountId === originalAccount
+        ? { sourceType: entry.sourceType, sourceId: entry.sourceId }
+        : {};
+      return { draft: { ...draft, ...source }, categoryId: null };
     }
     case "MONTHLY_INCOME":
     case "RECURRING_EXPENSE": {

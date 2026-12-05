@@ -11,6 +11,7 @@ import { POST as replace } from "@/app/api/v1/balance-confirmations/[id]/replace
 import { POST as confirmBalance } from "@/app/api/v1/balance-confirmations/route";
 import { POST as postEvent } from "@/app/api/v1/events/route";
 import { GET as getSubjects } from "@/app/api/v1/external-subjects/route";
+import { POST as correct } from "@/app/api/v1/ledger-entries/[id]/corrections/route";
 import { addDays, businessDateOf } from "@/lib/business-time";
 
 import { closeClients, createAuthUser, resetWithConfirmedFixture, testClients, type ConfirmedOwner, type TestUser } from "../helpers/owner";
@@ -60,6 +61,108 @@ afterAll(async () => {
 });
 
 describe("balance confirmation", () => {
+  it.each([
+    { account: "monthly" as const, name: "BCA", physical: "832027.93", external: "431999.93", personal: "400028" },
+    { account: "reserve" as const, name: "Jago", physical: "28", external: "0", personal: "28" },
+  ])("resolves a same-day missing income for $name without a second confirmation or duplicate money", async ({ account, name, physical, external, personal }) => {
+    const confirmation = await confirm(account, physical);
+    const confirmationId = confirmation.body.data.confirmationId;
+    // The missing event is recorded later than the observation on the same day.
+    await clients.admin`select pg_sleep(0.005)`;
+    const body = { direction: "INCOME", accountId: owner.accountIds[account], amount: "28", businessDate: businessDateOf(new Date()), balanceConfirmationId: confirmationId };
+    const posted = await call(postEvent, { method: "POST", body });
+    expect(posted.status).toBe(201);
+    const view = await call(getReconciliation, { params: { id: owner.accountIds[account] } });
+    expect(view.body.data).toMatchObject({ confirmationId, status: "MATCHED", discrepancy: "0", adjustments: [] });
+    expect(await card(name)).toMatchObject({ physical, external, personal, status: "CONFIRMED" });
+    // Even a new idempotency key cannot book this resolved discrepancy again.
+    const duplicate = await call(postEvent, { method: "POST", body });
+    expect(duplicate.body.error!.details).toEqual({ issues: ["NO_DISCREPANCY"] });
+    const [counts] = await clients.admin`select (select count(*)::int from fintrack.balance_confirmation where source='MANUAL') as confirmations, (select count(*)::int from fintrack.ledger_entry where event_class='OTHER_INCOME') as incomes, (select count(*)::int from fintrack.ledger_entry where kind='BALANCE_ADJUSTMENT') as adjustments`;
+    expect(counts).toEqual({ confirmations: 1, incomes: 1, adjustments: 0 });
+  });
+
+  it("resolves a same-day missing expense without changing external ownership", async () => {
+    const confirmation = await confirm("monthly", "831971.93");
+    await clients.admin`select pg_sleep(0.005)`;
+    const posted = await call(postEvent, { method: "POST", body: {
+      direction: "EXPENSE", accountId: owner.accountIds.monthly, amount: "28", businessDate: businessDateOf(new Date()),
+      balanceConfirmationId: confirmation.body.data.confirmationId,
+    } });
+    expect(posted.status).toBe(201);
+    expect((await call(getReconciliation, { params: { id: owner.accountIds.monthly } })).body.data).toMatchObject({ status: "MATCHED", discrepancy: "0", adjustments: [] });
+    expect(await card("BCA")).toMatchObject({ physical: "831971.93", external: "431999.93", personal: "399972", status: "CONFIRMED" });
+  });
+
+  it("rejects missing events for another account, a later day, or a superseded confirmation without posting money", async () => {
+    const confirmation = await call(confirmBalance, { method: "POST", body: {
+      accountId: owner.accountIds.monthly, physicalBalance: "832027.93", asOf: `${yesterday()}T20:00:00+07:00`,
+    } });
+    const id = confirmation.body.data.confirmationId;
+    const body = { direction: "INCOME", accountId: owner.accountIds.monthly, amount: "28", businessDate: yesterday(), balanceConfirmationId: id };
+    const wrongAccount = await call(postEvent, { method: "POST", body: { ...body, accountId: owner.accountIds.reserve } });
+    expect(wrongAccount.body.error!.details).toEqual({ issues: ["BALANCE_CONFIRMATION_CHANGED"] });
+    const after = await call(postEvent, { method: "POST", body: { ...body, businessDate: businessDateOf(new Date()) } });
+    expect(after.body.error!.details).toEqual({ issues: ["EVENT_AFTER_CONFIRMATION"] });
+    const unknown = await call(postEvent, { method: "POST", body: { ...body, balanceConfirmationId: randomUUID() } });
+    expect(unknown.body.error!.details).toEqual({ issues: ["BALANCE_CONFIRMATION_CHANGED"] });
+    await call(replace, { method: "POST", params: { id }, body: { physicalBalance: "832028.93" } });
+    const stale = await call(postEvent, { method: "POST", body });
+    expect(stale.body.error!.details).toEqual({ issues: ["BALANCE_CONFIRMATION_CHANGED"] });
+    const [count] = await clients.admin`select count(*)::int as events from fintrack.ledger_entry where event_class = 'OTHER_INCOME'`;
+    expect(count.events).toBe(0);
+    expect(await card("BCA")).toMatchObject({ physical: "831999.93", external: "431999.93", personal: "400000" });
+  });
+
+  it("keeps linked income corrections and voids in the original reconciliation without rewriting the income", async () => {
+    const confirmation = await confirm("monthly", "832027.93");
+    const id = confirmation.body.data.confirmationId;
+    const today = businessDateOf(new Date());
+    const posted = await call(postEvent, { method: "POST", body: {
+      direction: "INCOME", accountId: owner.accountIds.monthly, amount: "28", businessDate: today, balanceConfirmationId: id,
+    } });
+    const originalId = posted.body.data.entryId;
+    const corrected = await call(correct, { method: "POST", params: { id: originalId }, body: { action: "REPLACE", amount: "20", businessDate: today } });
+    expect(corrected.status).toBe(201);
+    expect((await call(getReconciliation, { params: { id: owner.accountIds.monthly } })).body.data).toMatchObject({ calculatedPhysical: "832019.93", discrepancy: "8" });
+    expect(await card("BCA")).toMatchObject({ physical: "832019.93", personal: "400020" });
+    const voided = await call(correct, { method: "POST", params: { id: corrected.body.data.entryIds[1] }, body: { action: "VOID" } });
+    expect(voided.status).toBe(201);
+    expect((await call(getReconciliation, { params: { id: owner.accountIds.monthly } })).body.data).toMatchObject({ calculatedPhysical: "831999.93", discrepancy: "28" });
+    const [original] = await clients.admin`select e.source_id, l.physical_effect_minor::text as amount from fintrack.ledger_entry e join fintrack.ledger_leg l on l.entry_id = e.id where e.id = ${originalId}`;
+    expect(original).toEqual({ source_id: id, amount: "2800" });
+  });
+
+  it("does not carry a confirmation's missing income onto a different account", async () => {
+    const confirmation = await confirm("monthly", "832027.93");
+    const today = businessDateOf(new Date());
+    const posted = await call(postEvent, { method: "POST", body: {
+      direction: "INCOME", accountId: owner.accountIds.monthly, amount: "28", businessDate: today, balanceConfirmationId: confirmation.body.data.confirmationId,
+    } });
+    const corrected = await call(correct, { method: "POST", params: { id: posted.body.data.entryId }, body: { action: "REPLACE", amount: "28", businessDate: today, accountId: owner.accountIds.reserve } });
+    expect(corrected.status).toBe(201);
+    expect((await call(getReconciliation, { params: { id: owner.accountIds.monthly } })).body.data).toMatchObject({ calculatedPhysical: "831999.93", discrepancy: "28" });
+    expect(await card("BCA")).toMatchObject({ physical: "831999.93", personal: "400000" });
+    expect(await card("Jago")).toMatchObject({ physical: "28", personal: "28" });
+    const [replacement] = await clients.admin`select source_type, source_id from fintrack.ledger_entry where id = ${corrected.body.data.entryIds[1]}`;
+    expect(replacement).toEqual({ source_type: null, source_id: null });
+  });
+
+  it("excludes a linked replacement moved after the observation's date", async () => {
+    const confirmation = await call(confirmBalance, { method: "POST", body: {
+      accountId: owner.accountIds.monthly, physicalBalance: "832027.93", asOf: `${yesterday()}T20:00:00+07:00`,
+    } });
+    const posted = await call(postEvent, { method: "POST", body: {
+      direction: "INCOME", accountId: owner.accountIds.monthly, amount: "28", businessDate: yesterday(), balanceConfirmationId: confirmation.body.data.confirmationId,
+    } });
+    const corrected = await call(correct, { method: "POST", params: { id: posted.body.data.entryId }, body: { action: "REPLACE", amount: "28", businessDate: businessDateOf(new Date()) } });
+    expect(corrected.status).toBe(201);
+    expect((await call(getReconciliation, { params: { id: owner.accountIds.monthly } })).body.data).toMatchObject({ calculatedPhysical: "831999.93", discrepancy: "28" });
+    expect(await card("BCA")).toMatchObject({ physical: "832027.93", personal: "400028", status: "DISCREPANCY" });
+    await call(replace, { method: "POST", params: { id: confirmation.body.data.confirmationId }, body: { physicalBalance: "831999.93" } });
+    expect(await card("BCA")).toMatchObject({ status: "CALCULATED_AFTER_CONFIRMATION" });
+  });
+
   it("matches the calculated physical balance and derives personal from the ownership ledger", async () => {
     const result = await confirm("monthly", "831999.93");
     expect(result.status).toBe(201);
@@ -69,6 +172,7 @@ describe("balance confirmation", () => {
     const posted = await call(postEvent, { method: "POST", body: { direction: "EXPENSE", accountId: owner.accountIds.monthly, amount: "1000", businessDate: businessDateOf(new Date()) } });
     expect(posted.status).toBe(201);
     expect((await card("BCA")).status).toBe("CALCULATED_AFTER_CONFIRMATION");
+    expect((await call(getReconciliation, { params: { id: owner.accountIds.monthly } })).body.data).toMatchObject({ status: "MATCHED", discrepancy: "0" });
   });
 
   it("shows a discrepancy that a recorded missing event resolves without an adjustment", async () => {
