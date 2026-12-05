@@ -477,6 +477,7 @@ export async function transferSuggestions(
       liquidityWarning: outstanding > liquidity,
       budget: budget ? {
         ...budget, blockedReason, available: toIdrDecimal(liquidity),
+        funded: parseIdrDecimal(balance.personal) >= floor,
         shortfall: toIdrDecimal(floor > parseIdrDecimal(balance.personal) ? floor - parseIdrDecimal(balance.personal) : 0n),
       } : null,
     });
