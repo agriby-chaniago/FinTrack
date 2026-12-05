@@ -52,6 +52,20 @@ afterAll(async () => {
   await closeClients(clients);
 });
 
+it("reserves the new month's AI allowance from existing personal cash while that month's income is still pending", async () => {
+  await activate();
+  const november = (await cycles()).find((cycle) => cycle.cycleKey === "2026-11")!;
+  await run((tx, p) => resolveOccurrence(tx, p.ownerId, "RECURRING_EXPENSE", november.obligations.find((o) => o.status === "PENDING")!.occurrenceId, { outcome: "NOT_CHARGED" }, NOW));
+  const now = new Date("2026-12-05T12:00:00+07:00");
+  const december = (await cycles(now)).find((cycle) => cycle.cycleKey === "2026-12")!;
+  await run((tx, p) => resolveOccurrence(tx, p.ownerId, "RECURRING_EXPENSE", december.obligations.find((o) => o.kind === "BANK_FEE")!.occurrenceId, { outcome: "NOT_CHARGED" }, now));
+  await run((tx, p) => recordOtherEvent(tx, p.ownerId, { direction: "INCOME", accountId: owner.accountIds.monthly, amount: "4147", businessDate: "2026-12-05" }, now));
+  const before = await clients.admin`select * from fintrack.ledger_entry order by id`;
+  expect(await advice(now)).toMatchObject({ transferNow: "804147", budget: { limit: "700000", spent: "0", remaining: "700000", held: "700000", available: "804147", carryHeld: "0" } });
+  expect((await cycles(now)).find((cycle) => cycle.cycleKey === "2026-12")!.income!.status).toBe("PENDING");
+  expect(await clients.admin`select * from fintrack.ledger_entry order by id`).toEqual(before);
+});
+
 it("activates a real monthly allowance without changing any money, opening snapshot, or historical target", async () => {
   const entries = await clients.admin`select * from fintrack.ledger_entry order by id`;
   const snapshots = await clients.admin`select * from fintrack.onboarding_snapshot order by id`;
@@ -60,7 +74,7 @@ it("activates a real monthly allowance without changing any money, opening snaps
   expect(await clients.admin`select * from fintrack.ledger_entry order by id`).toEqual(entries);
   expect(await clients.admin`select * from fintrack.onboarding_snapshot order by id`).toEqual(snapshots);
   expect(await clients.admin`select * from fintrack.transfer_target_version order by id`).toEqual(targets);
-  expect(await advice()).toMatchObject({ outstanding: "522307", transferNow: "1000000", budget: { limit: "700000", spent: "200000", remaining: "500000", held: "500000", available: "1000000", funded: true, blockedReason: null } });
+  expect(await advice()).toMatchObject({ outstanding: "522307", transferNow: "300000", budget: { limit: "700000", spent: "200000", remaining: "500000", currentHeld: "500000", nextCycleKey: "2026-12", nextHeld: "700000", held: "1200000", available: "300000", funded: true, blockedReason: null } });
   const [setting] = await clients.admin`select retained_balance_floor_minor::text as old_floor from fintrack.monthly_account_setting`;
   expect(setting.old_floor).toBe("40000000");
 });
@@ -75,18 +89,18 @@ it("keeps an already frozen current-month target as history without showing a se
   expect((await cycles()).find((cycle) => cycle.cycleKey === "2026-11")).toMatchObject({ state: "COMPLETE", target: null, note: "AI_BUDGET_RETAINED" });
   expect(await clients.admin`select * from fintrack.transfer_target_version order by id`).toEqual(versions);
   expect((await run((tx, p) => listTargets(tx, p.ownerId))).some((target) => target.id === before!.id)).toBe(true);
-  expect(await advice()).toMatchObject({ transferNow: "1000000", budget: { held: "500000" } });
+  expect(await advice()).toMatchObject({ transferNow: "800000", budget: { held: "700000", currentHeld: "0", nextHeld: "700000" } });
 });
 
 it("records the dynamic transfer once, preserves external money, and does not mark the old plan as exceeded", async () => {
   await activate();
   const before = await run((tx, p) => accountBalances(tx, p.ownerId));
-  await run((tx, p) => recordTransfer(tx, p.ownerId, { sourceAccountId: owner.accountIds.monthly, destinationAccountId: owner.accountIds.reserve, amount: "1000000", externalComponents: [], businessDate: "2026-11-30" }, NOW));
+  await run((tx, p) => recordTransfer(tx, p.ownerId, { sourceAccountId: owner.accountIds.monthly, destinationAccountId: owner.accountIds.reserve, amount: "300000", externalComponents: [], businessDate: "2026-11-30" }, NOW));
   const after = await run((tx, p) => accountBalances(tx, p.ownerId));
   expect(after.personalCashRecorded).toBe(before.personalCashRecorded);
-  expect(after.accounts.find((a) => a.id === owner.accountIds.monthly)).toMatchObject({ personal: "500000", external: "431999.93" });
-  expect((await run((tx, p) => listTargets(tx, p.ownerId))).find((t) => t.id === oldTarget)).toMatchObject({ linked: "522307", progress: "FULLY_TRANSFERRED" });
-  expect(await advice()).toMatchObject({ transferNow: "0", budget: { held: "500000", spent: "200000" } });
+  expect(after.accounts.find((a) => a.id === owner.accountIds.monthly)).toMatchObject({ personal: "1200000", external: "431999.93" });
+  expect((await run((tx, p) => listTargets(tx, p.ownerId))).find((t) => t.id === oldTarget)).toMatchObject({ linked: "300000", remaining: "222307" });
+  expect(await advice()).toMatchObject({ transferNow: "0", budget: { held: "1200000", spent: "200000" } });
   const projection = await run(async (tx, p) => readExportAnalysis(tx, p.ownerId, await readExportSnapshot(tx, p.ownerId), NOW));
   expect(projection.failedChecks).toBe(0);
   const budgetRow = projection.rows.find((row) => row.row_type === "BUDGET");
@@ -96,18 +110,18 @@ it("records the dynamic transfer once, preserves external money, and does not ma
   expect(projection.rows.find((row) => row.row_type === "TARGET")?.explanation).toContain("Histori target lama");
 });
 
-it("keeps unused money until month end, then releases it without using it to fund the next month", async () => {
+it("uses resolved unused cash for the next allowance and keeps advice stable across month rollover", async () => {
   await activate();
-  await run((tx, p) => recordTransfer(tx, p.ownerId, { sourceAccountId: owner.accountIds.monthly, destinationAccountId: owner.accountIds.reserve, amount: "1000000", externalComponents: [], businessDate: "2026-11-30" }, NOW));
+  await run((tx, p) => recordTransfer(tx, p.ownerId, { sourceAccountId: owner.accountIds.monthly, destinationAccountId: owner.accountIds.reserve, amount: "300000", externalComponents: [], businessDate: "2026-11-30" }, NOW));
   const november = (await cycles()).find((cycle) => cycle.cycleKey === "2026-11")!;
   await run((tx, p) => resolveOccurrence(tx, p.ownerId, "RECURRING_EXPENSE", november.obligations.find((o) => o.status === "PENDING")!.occurrenceId, { outcome: "CONFIRMED", actualDate: "2026-11-28", actualAmount: "100000" }, NOW));
-  expect(await advice()).toMatchObject({ transferNow: "0", budget: { remaining: "400000", held: "400000" } });
+  expect(await advice()).toMatchObject({ transferNow: "400000", budget: { remaining: "400000", held: "700000", currentHeld: "0", nextHeld: "700000" } });
   expect((await cycles()).find((cycle) => cycle.cycleKey === "2026-11")).toMatchObject({ state: "COMPLETE", note: "AI_BUDGET_RETAINED", target: null });
   const december = (await cycles(DEC)).find((cycle) => cycle.cycleKey === "2026-12")!;
   await run((tx, p) => resolveOccurrence(tx, p.ownerId, "RECURRING_EXPENSE", december.obligations.find((o) => o.kind === "BANK_FEE")!.occurrenceId, { outcome: "NOT_CHARGED" }, DEC));
-  expect(await advice(DEC)).toMatchObject({ transferNow: "400000", budget: { held: "0", funded: false, remaining: "700000" } });
+  expect(await advice(DEC)).toMatchObject({ transferNow: "400000", budget: { held: "700000", currentHeld: "700000", nextHeld: "0", remaining: "700000" } });
   await run((tx, p) => resolveOccurrence(tx, p.ownerId, "MONTHLY_INCOME", december.income!.occurrenceId, { outcome: "CONFIRMED", actualDate: "2026-12-01", actualAmount: "750000" }, DEC));
-  expect(await advice(DEC)).toMatchObject({ transferNow: "450000", budget: { held: "700000", funded: true, carryHeld: "0" } });
+  expect(await advice(DEC)).toMatchObject({ transferNow: "450000", budget: { held: "1400000", currentHeld: "700000", nextHeld: "700000", funded: true, carryHeld: "0" } });
 });
 
 it("retains a pending older envelope and preserves each month's limit after a budget change", async () => {
@@ -118,21 +132,21 @@ it("retains a pending older envelope and preserves each month's limit after a bu
   await run((tx, p) => resolveOccurrence(tx, p.ownerId, "MONTHLY_INCOME", december.income!.occurrenceId, { outcome: "CONFIRMED", actualDate: "2026-12-01", actualAmount: "750000" }, DEC));
   const plans = await clients.admin`select cycle_key, amount_minor::text as amount from fintrack.monthly_ai_budget order by cycle_key`;
   expect(plans).toEqual([{ cycle_key: "2026-11", amount: "70000000" }, { cycle_key: "2026-12", amount: "80000000" }]);
-  expect(await advice(DEC)).toMatchObject({ transferNow: "950000", budget: { limit: "800000", held: "1300000", carryHeld: "500000" } });
+  expect(await advice(DEC)).toMatchObject({ transferNow: "150000", budget: { limit: "800000", held: "2100000", currentHeld: "800000", nextHeld: "800000", carryHeld: "500000" } });
 });
 
 it("uses corrected effective AI expense amounts and restores the allowance when an expense is voided", async () => {
   await activate();
   await run((tx, p) => correctEntry(tx, p.ownerId, originalExpense, { action: "REPLACE", amount: "150000.03", businessDate: "2026-11-05" }, NOW));
-  expect(await advice()).toMatchObject({ transferNow: "1000000", budget: { spent: "150000.03", remaining: "549999.97" } });
+  expect(await advice()).toMatchObject({ transferNow: "300000", budget: { spent: "150000.03", remaining: "549999.97" } });
   await run((tx, p) => resolveOccurrence(tx, p.ownerId, "RECURRING_EXPENSE", subscriptionId, { outcome: "NOT_CHARGED" }, NOW));
-  expect(await advice()).toMatchObject({ transferNow: "1000000", budget: { spent: "0", remaining: "700000" } });
+  expect(await advice()).toMatchObject({ transferNow: "300000", budget: { spent: "0", remaining: "700000" } });
 });
 
 it("does not turn other expenses or a low balance into budget spending or imaginary transfer liquidity", async () => {
   await activate();
   await run((tx, p) => recordOtherEvent(tx, p.ownerId, { direction: "EXPENSE", accountId: owner.accountIds.monthly, amount: "1100000", businessDate: "2026-11-06" }, NOW));
-  expect(await advice()).toMatchObject({ transferNow: "0", budget: { spent: "200000", held: "500000", shortfall: "100000" } });
+  expect(await advice()).toMatchObject({ transferNow: "0", budget: { spent: "200000", held: "1200000", shortfall: "800000", funded: false } });
 });
 
 it("reads advice without inserting plans, targets or financial records", async () => {
@@ -144,17 +158,51 @@ it("reads advice without inserting plans, targets or financial records", async (
   expect(after).toEqual(before);
 });
 
-it("releases a late older charge's remaining allowance and removes funding when the new income is voided", async () => {
+it("releases a resolved older allowance but keeps the current reserve when income is voided", async () => {
   await activate();
   const december = (await cycles(DEC)).find((cycle) => cycle.cycleKey === "2026-12")!;
   await run((tx, p) => resolveOccurrence(tx, p.ownerId, "RECURRING_EXPENSE", december.obligations.find((o) => o.kind === "BANK_FEE")!.occurrenceId, { outcome: "NOT_CHARGED" }, DEC));
   await run((tx, p) => resolveOccurrence(tx, p.ownerId, "MONTHLY_INCOME", december.income!.occurrenceId, { outcome: "CONFIRMED", actualDate: "2026-12-01", actualAmount: "750000" }, DEC));
-  expect(await advice(DEC)).toMatchObject({ transferNow: "1050000", budget: { held: "1200000", carryHeld: "500000" } });
+  expect(await advice(DEC)).toMatchObject({ transferNow: "350000", budget: { held: "1900000", carryHeld: "500000", nextHeld: "700000" } });
   const pending = (await cycles(DEC)).find((cycle) => cycle.cycleKey === "2026-11")!.obligations.find((o) => o.status === "PENDING")!;
   await run((tx, p) => resolveOccurrence(tx, p.ownerId, "RECURRING_EXPENSE", pending.occurrenceId, { outcome: "CONFIRMED", actualDate: "2026-12-01", actualAmount: "100000" }, DEC));
-  expect(await advice(DEC)).toMatchObject({ transferNow: "1450000", budget: { held: "700000", spent: "0", carryHeld: "0" } });
+  expect(await advice(DEC)).toMatchObject({ transferNow: "750000", budget: { held: "1400000", spent: "0", carryHeld: "0", nextHeld: "700000" } });
   await run((tx, p) => resolveOccurrence(tx, p.ownerId, "MONTHLY_INCOME", december.income!.occurrenceId, { outcome: "NOT_RECEIVED" }, DEC));
-  expect(await advice(DEC)).toMatchObject({ transferNow: "1400000", budget: { held: "0", funded: false } });
+  expect(await advice(DEC)).toMatchObject({ transferNow: "700000", budget: { held: "700000", currentHeld: "700000", nextHeld: "0", funded: true } });
+});
+
+it("prepares the next month on the last Jakarta day even when income was not received", async () => {
+  await activate();
+  const november = (await cycles()).find((cycle) => cycle.cycleKey === "2026-11")!;
+  await run((tx, p) => resolveOccurrence(tx, p.ownerId, "RECURRING_EXPENSE", november.obligations.find((o) => o.status === "PENDING")!.occurrenceId, { outcome: "NOT_CHARGED" }, NOW));
+  await run((tx, p) => resolveOccurrence(tx, p.ownerId, "MONTHLY_INCOME", november.income!.occurrenceId, { outcome: "NOT_RECEIVED" }, NOW));
+  expect(await advice(new Date("2026-11-29T12:00:00+07:00"))).toMatchObject({ transferNow: "250000", budget: { currentHeld: "500000", nextHeld: "0" } });
+  expect(await advice()).toMatchObject({ transferNow: "50000", budget: { held: "700000", currentHeld: "0", nextHeld: "700000", nextCycleKey: "2026-12" } });
+});
+
+it("uses Jakarta month end, keeps pending charges across the year boundary, and does not double reserve January", async () => {
+  await activate();
+  const november = (await cycles()).find((cycle) => cycle.cycleKey === "2026-11")!;
+  await run((tx, p) => resolveOccurrence(tx, p.ownerId, "RECURRING_EXPENSE", november.obligations.find((o) => o.status === "PENDING")!.occurrenceId, { outcome: "NOT_CHARGED" }, NOW));
+  const beforeBoundary = new Date("2026-12-30T16:59:00Z");
+  const lastDay = new Date("2026-12-30T17:00:00Z");
+  const december = (await cycles(beforeBoundary)).find((cycle) => cycle.cycleKey === "2026-12")!;
+  await run((tx, p) => resolveOccurrence(tx, p.ownerId, "RECURRING_EXPENSE", december.obligations.find((o) => o.kind === "BANK_FEE")!.occurrenceId, { outcome: "NOT_CHARGED" }, beforeBoundary));
+  expect(await advice(beforeBoundary)).toMatchObject({ transferNow: "800000", budget: { currentHeld: "700000", nextHeld: "0" } });
+  expect(await advice(lastDay)).toMatchObject({ transferNow: "100000", budget: { held: "1400000", currentHeld: "700000", nextHeld: "700000", nextCycleKey: "2027-01" } });
+  const januaryNow = new Date("2027-01-01T00:00:00+07:00");
+  const january = (await cycles(januaryNow)).find((cycle) => cycle.cycleKey === "2027-01")!;
+  await run((tx, p) => resolveOccurrence(tx, p.ownerId, "RECURRING_EXPENSE", january.obligations.find((o) => o.kind === "BANK_FEE")!.occurrenceId, { outcome: "NOT_CHARGED" }, januaryNow));
+  expect(await advice(januaryNow)).toMatchObject({ transferNow: "100000", budget: { held: "1400000", carryHeld: "700000", currentHeld: "700000", nextHeld: "0", nextCycleKey: "2027-02" } });
+});
+
+it("projects missing historical plans to protect pending charges without creating plans during a read", async () => {
+  await activate();
+  const november = (await cycles()).find((cycle) => cycle.cycleKey === "2026-11")!;
+  await run((tx, p) => resolveOccurrence(tx, p.ownerId, "RECURRING_EXPENSE", november.obligations.find((o) => o.status === "PENDING")!.occurrenceId, { outcome: "NOT_CHARGED" }, NOW));
+  const before = await clients.admin`select * from fintrack.monthly_ai_budget order by id`;
+  expect(await advice(new Date("2027-01-05T12:00:00+07:00"))).toMatchObject({ budget: { held: "1400000", carryHeld: "700000", currentHeld: "700000", nextHeld: "0" } });
+  expect(await clients.admin`select * from fintrack.monthly_ai_budget order by id`).toEqual(before);
 });
 
 it("keeps budget plans private under RLS and grants backup only read access", async () => {

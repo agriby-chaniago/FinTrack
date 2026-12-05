@@ -193,6 +193,8 @@ Mengikuti koreksi makna alokasi oleh pemilik pada PRD: Rp700.000 adalah budget p
 - Pengujian lokal memakai Supabase sintetis terpisah: konservasi uang dan ownership, koreksi/void/late charge, pergantian bulan, plan lama immutable, RLS, query tetap saat riwayat bertambah, form browser, dan invalidasi tab prefetched pada production build. Hasil final dan batas rilis dicatat di [audit preview budget](audit/2026-11-30-ai-budget-preview.md).
 - Urutan rilis berikutnya: review owner → migration additive → deploy aplikasi → smoke baca → aktivasi budget oleh owner. Sebelum aktivasi, rollback aplikasi lama tetap memakai model legacy. Setelah aktivasi, rollback aplikasi tidak menghapus plan/ledger tetapi mengembalikan tampilan saran legacy; hentikan penggunaan saran itu sampai build budget dipulihkan. Jangan drop tabel/kolom, menghapus alokasi, atau mengubah transaksi untuk melakukan rollback.
 
+Klarifikasi 5 Desember 2026: cadangan bulan berjalan memakai saldo pribadi yang sudah ada, tanpa syarat income bulan yang sama. Income terkonfirmasi atau hari terakhir bulan memicu persiapan alokasi berikutnya. Sisa berjalan yang tagihannya selesai ikut mengisi alokasi berikutnya, sementara tagihan pending tetap memiliki cadangan sendiri. Domain menghitung komponen berjalan/berikutnya/carry; Beranda, Rutinitas, dan form menampilkan komponen yang sama. Tidak ada migration, backfill, perpindahan tanggal income, atau write finansial dari perhitungan ini. Uji mencakup income pending/void, uang kurang, carry yang belum dimaterialisasi, tutup bulan, dan batas waktu Jakarta.
+
 ## 7. Kontrak API
 
 - Base path `/api/v1`; internal keepalive berada di `/api/internal/keepalive` di luar versioning
