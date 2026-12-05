@@ -5,14 +5,18 @@ import { useState } from "react";
 
 import { AmountInput } from "@/components/amount-input";
 import { CutoverDayQuestion, DateField, FormErrors, SelectField, TextArea } from "@/components/form";
+import { useToast } from "@/components/toast";
 import { Alert, buttonClass, Money } from "@/components/ui";
 import { todayInJakarta, useMutation } from "@/lib/api-client";
+import { businessDateOf } from "@/lib/business-time";
 import { jakartaIso } from "@/lib/format";
 import type { ReconciliationView } from "@/server/application/reconciliation";
 
 /** `Update saldo` outside weekly settlement: the provider's physical balance only. */
 export function BalanceConfirmationForm({ accountId, nowInput, onDone }: { accountId: string; nowInput: string; onDone?: () => void }) {
   const router = useRouter();
+  const toast = useToast();
+  const [formKey, setFormKey] = useState(0);
   const [amount, setAmount] = useState<string | null>(null);
   const [asOf, setAsOf] = useState(nowInput);
   const save = useMutation<Record<string, unknown>, ReconciliationView>("/api/v1/balance-confirmations");
@@ -25,16 +29,23 @@ export function BalanceConfirmationForm({ accountId, nowInput, onDone }: { accou
           save.setError(["Isi saldo sesuai aplikasi."]);
           return;
         }
+        if (!asOf) {
+          save.setError(["Isi waktu saldo dilihat."]);
+          return;
+        }
         const result = await save.submit({ accountId, physicalBalance: amount, asOf: jakartaIso(asOf) });
         if (result.ok) {
+          setAmount(null);
+          setFormKey((key) => key + 1);
+          toast("Saldo berhasil dikonfirmasi.");
           onDone?.();
           router.push(`/akun/${accountId}#rekonsiliasi`);
         }
       }}
     >
       <div className="grid gap-4 sm:grid-cols-2">
-        <AmountInput label="Saldo sesuai aplikasi" hint="Total saldo yang terlihat, termasuk dana titipan." value={amount} onChange={setAmount} />
-        <DateField type="datetime-local" label="Waktu saldo dilihat" value={asOf} max={nowInput} onChange={setAsOf} />
+        <AmountInput key={formKey} label="Saldo sesuai aplikasi" hint="Total saldo yang terlihat, termasuk dana titipan." value={amount} onChange={setAmount} />
+        <DateField type="datetime-local" label="Waktu saldo dilihat" value={asOf} onChange={setAsOf} />
       </div>
       <FormErrors errors={save.error} />
       <button type="submit" className={buttonClass.primary} disabled={save.pending}>
@@ -51,13 +62,14 @@ type Choice = "MISSING_EVENT" | "TYPO" | "ADJUST";
  * confirmation, or make an explicit adjustment for an unknown cause.
  */
 export function DiscrepancyResolver(props: { view: ReconciliationView; accountId: string; weekly: boolean; cutoverDate: string }) {
-  const today = todayInJakarta();
+  const confirmationDate = businessDateOf(new Date(props.view.asOf));
+  const toast = useToast();
   const discrepancy = props.view.discrepancy;
   const positive = !discrepancy.startsWith("-");
   const magnitude = discrepancy.replace(/^-/, "");
   const [choice, setChoice] = useState<Choice>("MISSING_EVENT");
   const [amount, setAmount] = useState<string | null>(magnitude);
-  const [date, setDate] = useState(today);
+  const [date, setDate] = useState(confirmationDate);
   const [note, setNote] = useState("");
   const [replacement, setReplacement] = useState<string | null>(null);
   const event = useMutation<Record<string, unknown>>("/api/v1/events");
@@ -69,14 +81,16 @@ export function DiscrepancyResolver(props: { view: ReconciliationView; accountId
       event.setError(["Isi nominal."]);
       return;
     }
-    await event.submit({
+    const result = await event.submit({
       direction: positive ? "INCOME" : "EXPENSE",
       accountId: props.accountId,
+      balanceConfirmationId: props.view.confirmationId,
       amount,
       businessDate: date,
       note: note.trim() || undefined,
       ...(cutoverDayAnswer ? { cutoverDayAnswer } : {}),
     });
+    if (result.ok) toast(positive ? "Income berhasil dicatat." : "Pengeluaran berhasil dicatat.");
   }
 
   return (
@@ -108,7 +122,7 @@ export function DiscrepancyResolver(props: { view: ReconciliationView; accountId
             </p>
             <div className="grid gap-4 sm:grid-cols-2">
               <AmountInput label="Nominal" value={amount} onChange={setAmount} />
-              <DateField label="Tanggal" value={date} min={props.cutoverDate} max={today} onChange={setDate} />
+              <DateField label="Tanggal" value={date} min={props.cutoverDate} max={confirmationDate} onChange={setDate} />
             </div>
             <TextArea label="Keterangan (opsional)" value={note} onChange={setNote} />
             {event.needsCutoverAnswer ? <CutoverDayQuestion pending={event.pending} onAnswer={(answer) => recordEvent(answer)} /> : null}
@@ -129,7 +143,8 @@ export function DiscrepancyResolver(props: { view: ReconciliationView; accountId
               replace.setError(["Isi saldo yang benar."]);
               return;
             }
-            await replace.submit({ physicalBalance: replacement });
+            const result = await replace.submit({ physicalBalance: replacement });
+            if (result.ok) toast("Saldo berhasil dikoreksi.");
           }}
         >
           <p className="text-sm text-muted">
@@ -148,7 +163,8 @@ export function DiscrepancyResolver(props: { view: ReconciliationView; accountId
           className="space-y-4"
           onSubmit={async (e) => {
             e.preventDefault();
-            await adjust.submit({ balanceConfirmationId: props.view.confirmationId, reason: "UNKNOWN_DISCREPANCY", note: note.trim() || undefined });
+            const result = await adjust.submit({ balanceConfirmationId: props.view.confirmationId, reason: "UNKNOWN_DISCREPANCY", note: note.trim() || undefined });
+            if (result.ok) toast("Penyesuaian saldo berhasil dicatat.");
           }}
         >
           <p className="text-sm text-muted">

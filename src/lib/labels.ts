@@ -134,6 +134,8 @@ export const errorMessage: Record<string, string> = {
   SPLIT_EXTERNAL_EXCEEDS_POSITION: "Porsi dana titipan di Utama melebihi posisi yang tercatat.",
   SPLIT_EXTERNAL_ALLOCATION: "Dana titipan tidak boleh melebihi saldo fisik pada Utama maupun Tabungan. Periksa pembagiannya.",
   NO_DISCREPANCY: "Tidak ada selisih yang perlu disesuaikan.",
+  BALANCE_CONFIRMATION_CHANGED: "Konfirmasi saldo sudah berubah. Muat ulang halaman sebelum menyelesaikan selisih.",
+  EVENT_AFTER_CONFIRMATION: "Tanggal kejadian tidak boleh setelah tanggal saldo yang sedang direkonsiliasi.",
   ALREADY_CORRECTED: "Catatan ini sudah dikoreksi. Koreksi catatan penggantinya.",
   NOT_A_CORRECTABLE_RECORD: "Catatan ini tidak dapat dikoreksi langsung.",
   USE_DEDICATED_CORRECTION_FLOW: "Catatan ini dikoreksi melalui alurnya sendiri.",

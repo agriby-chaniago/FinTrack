@@ -1204,6 +1204,7 @@ Reconciliation rules:
 - Jika ownership breakdown diketahui salah, pengguna harus mencatat missing external movement atau correction; tidak ada free overwrite external amount
 - External discrepancy diselesaikan sebelum personal discrepancy dihitung ulang agar tidak terjadi double adjustment
 - Jika terdapat physical discrepancy, pengguna dapat mencatat income/expense yang terlewat, transfer yang terlewat, external movement yang terlewat, atau personal `BALANCE_ADJUSTMENT`
+- Income/expense yang dicatat melalui `Selesaikan selisih` mereferensikan konfirmasi yang sedang diselesaikan. Event beserta reversal/replacement pada account yang sama ikut dalam posisi konfirmasi tersebut sampai business date konfirmasi, meskipun dicatat belakangan. Ini memperbaiki kontradiksi flow ketika missing event pada hari yang sama sudah dibukukan tetapi selisih tetap muncul sampai pengguna mengonfirmasi ulang; tidak membuat adjustment atau konfirmasi saldo otomatis
 - `BALANCE_ADJUSTMENT` hanya dibuat setelah konfirmasi eksplisit dan wajib memiliki reason
 - Adjustment dengan penyebab tidak diketahui menggunakan reason `UNKNOWN_DISCREPANCY`
 - `BALANCE_ADJUSTMENT` mengubah personal calculated/physical position agar dapat cocok dengan confirmed physical balance
@@ -2161,6 +2162,7 @@ Baseline teknis:
 - Settlement range wajib contiguous tanpa overlap/gap; default Senin–Minggu, dengan partial/nonstandard range hanya untuk onboarding atau catch-up
 - **LOCKED:** Urutan kanonik ledger adalah `(effective_business_date, recorded_at, id)`; seluruh perhitungan saldo, timeline, dan audit memakai urutan yang sama
 - **LOCKED:** Balance confirmation dan `cutover_at` adalah timestamp, sedangkan financial event memakai business date. Event dengan business date D termasuk dalam posisi as-of timestamp T jika D lebih awal dari tanggal lokal T, atau D sama dengan tanggal lokal T dan event tercatat (`recorded_at`) tidak lebih lambat dari record yang memuat T
+- Pengecualian untuk posisi regular balance confirmation: adjustment dan income/expense terlewat yang secara eksplisit mereferensikan konfirmasi mengikuti aturan reconciliation di atas. Transaksi biasa yang terjadi setelah konfirmasi tetap memakai batas `recorded_at`; aturan cutover tidak berubah
 - **LOCKED:** Event baru dengan business date sebelum tanggal lokal cutover account ditolak
 - **LOCKED:** Untuk special expense, transfer, external movement, dan `Catat income/expense lain` yang dicatat setelah onboarding dengan business date sama dengan tanggal lokal cutover (atau `activation_cutover_at` account), form menanyakan `Sudah termasuk saldo awal?`. Jawaban `Ya` membatalkan pencatatan karena kejadian tersebut sudah terkandung dalam opening position; jawaban `Tidak` membukukannya sebagai kejadian setelah cutover. Daily income dan occurrence tidak memakai pertanyaan ini karena boundary-nya sudah dipilih saat onboarding
 - **LOCKED:** `cycle_key` berformat `YYYY-MM` dan dipakai bersama oleh monthly income occurrence dan recurring expense occurrence. Monthly cycle adalah grouping turunan per owner, account monthly, dan `cycle_key`, bukan entity yang dipersist

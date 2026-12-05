@@ -25,8 +25,9 @@ type PositionAt = Position & { movedAfter: number };
 /**
  * Calculated position as of each confirmation, in one query (PRD v0.18
  * inclusion rule): entries dated before the confirmation's business date, or
- * on it and recorded before the confirmation. A BALANCE_ADJUSTMENT made for a
- * confirmation always counts toward it. `movedAfter` counts later movements.
+ * on it and recorded before the confirmation. Explicit adjustments and missing
+ * events linked to that confirmation also count, up to its business date.
+ * `movedAfter` counts later movements.
  */
 async function positionsAtConfirmations(tx: OwnerTx, ownerId: string, confirmations: ConfirmationRow[]): Promise<Map<string, PositionAt>> {
   if (confirmations.length === 0) return new Map();
@@ -47,7 +48,8 @@ async function positionsAtConfirmations(tx: OwnerTx, ownerId: string, confirmati
         where e.owner_id = ${ownerId} and l.account_id = c.account_id
           and (e.effective_business_date < c.day
                or (e.effective_business_date = c.day and e.recorded_at <= c.recorded_at)
-               or (e.source_type = 'BALANCE_CONFIRMATION' and e.source_id = c.id))), 0)::text as physical,
+               or (e.source_type = 'BALANCE_CONFIRMATION' and e.source_id = c.id
+                   and e.effective_business_date <= c.day))), 0)::text as physical,
       coalesce((select sum(l.external_effect_minor) from fintrack.ledger_leg l join fintrack.ledger_entry e on e.id = l.entry_id
         where e.owner_id = ${ownerId} and l.account_id = c.account_id
           and (e.effective_business_date < c.day
@@ -60,7 +62,8 @@ async function positionsAtConfirmations(tx: OwnerTx, ownerId: string, confirmati
         where x.snapshot_id = (select id from snapshot) and x.account_id = c.account_id), 0)::text as opening_external,
       (select count(*)::int from fintrack.ledger_leg l join fintrack.ledger_entry e on e.id = l.entry_id
         where e.owner_id = ${ownerId} and l.account_id = c.account_id
-          and (e.source_type is distinct from 'BALANCE_CONFIRMATION' or e.source_id is distinct from c.id)
+          and (e.source_type is distinct from 'BALANCE_CONFIRMATION' or e.source_id is distinct from c.id
+               or e.effective_business_date > c.day)
           and (e.effective_business_date > c.day
                or (e.effective_business_date = c.day and e.recorded_at > c.recorded_at))) as moved_after
     from c`);
@@ -109,6 +112,23 @@ export async function latestConfirmations(tx: OwnerTx, ownerId: string, accountI
 
 export async function latestConfirmation(tx: OwnerTx, ownerId: string, accountId: string) {
   return (await latestConfirmations(tx, ownerId, [accountId])).get(accountId);
+}
+
+/** A missing event belongs to the observation being resolved, not a later movement. */
+export async function sourceForReconciliationEvent(tx: OwnerTx, ownerId: string, accountId: string, confirmationId: string, date: string) {
+  await lockLedger(tx, ownerId);
+  const confirmation = await latestConfirmation(tx, ownerId, accountId);
+  if (!confirmation || confirmation.source !== "MANUAL" || confirmation.id !== confirmationId) {
+    throw new ApiError("VALIDATION_FAILED", { issues: ["BALANCE_CONFIRMATION_CHANGED"] });
+  }
+  if (date > businessDateOf(confirmation.asOf)) {
+    throw new ApiError("VALIDATION_FAILED", { issues: ["EVENT_AFTER_CONFIRMATION"] });
+  }
+  const position = await positionAtConfirmation(tx, ownerId, confirmation);
+  if (confirmation.physicalBalanceMinor === position.physical) {
+    throw new ApiError("VALIDATION_FAILED", { issues: ["NO_DISCREPANCY"] });
+  }
+  return { sourceType: "BALANCE_CONFIRMATION", sourceId: confirmation.id };
 }
 
 /** Reconciliation of the latest authoritative confirmation of an account. */

@@ -142,7 +142,7 @@ export default async function AccountDetailPage({ params }: { params: Promise<{ 
               {reconciliation && reconciliation.status === "DISCREPANCY" ? (
                 <div className="border border-border p-4">
                   <p className="mb-3 font-medium">Selesaikan selisih</p>
-                  <DiscrepancyResolver view={reconciliation} accountId={id} weekly={weekly} cutoverDate={context.cutoverDate} />
+                  <DiscrepancyResolver key={`${reconciliation.confirmationId}:${reconciliation.discrepancy}`} view={reconciliation} accountId={id} weekly={weekly} cutoverDate={context.cutoverDate} />
                 </div>
               ) : null}
               <details open={!reconciliation || Boolean(account.prompt)}>

@@ -13,6 +13,7 @@ import { cleanDisplayName, normalizeName } from "@/server/domain/names";
 
 import { requireActiveCashAccounts, weeklySettlementAccountIds } from "./accounts";
 import { postLedgerEntry, type PostResult } from "./ledger";
+import { sourceForReconciliationEvent } from "./reconciliation";
 
 const categoryName = z.string().trim().min(1).max(60);
 
@@ -130,6 +131,7 @@ export const otherEventSchema = z.object({
   accountId: z.uuid(),
   amount: positiveAmount,
   businessDate,
+  balanceConfirmationId: z.uuid().optional(),
   note,
   cutoverDayAnswer,
 });
@@ -155,7 +157,11 @@ export async function recordOtherEvent(tx: OwnerTx, ownerId: string, input: Othe
   if (input.direction === "EXPENSE" && (await weeklySettlementAccountIds(tx, ownerId)).has(input.accountId)) {
     throw new ApiError("VALIDATION_FAILED", { issues: ["USE_SPECIAL_EXPENSE_FOR_WEEKLY_ACCOUNT"] });
   }
-  return postLedgerEntry(tx, ownerId, otherEventDraft(input.direction, input.accountId, parseIdrDecimal(input.amount), input.businessDate), {
+  const source = input.balanceConfirmationId
+    ? await sourceForReconciliationEvent(tx, ownerId, input.accountId, input.balanceConfirmationId, input.businessDate)
+    : {};
+  const draft = { ...otherEventDraft(input.direction, input.accountId, parseIdrDecimal(input.amount), input.businessDate), ...source };
+  return postLedgerEntry(tx, ownerId, draft, {
     now,
     note: input.note ?? null,
     cutoverDayAnswer: input.cutoverDayAnswer,
