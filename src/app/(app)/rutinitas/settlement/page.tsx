@@ -33,7 +33,7 @@ export default async function SettlementPage() {
     <>
       <PageHeader
         title="Settlement DANA"
-        description="Masukkan saldo DANA sesuai aplikasi sebelum sisa uang ditransfer ke reserve. FinTrack menghitung biaya hidup dari saldo itu."
+        description="Masukkan saldo DANA sesuai aplikasi sebelum sisa uang ditransfer ke rekening tujuan. FinTrack menghitung biaya hidup dari saldo itu."
       />
       {draft ? (
         <SettlementDraft draft={draft} nowInput={nowInput} />

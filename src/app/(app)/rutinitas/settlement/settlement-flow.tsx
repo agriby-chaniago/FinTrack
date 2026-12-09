@@ -74,7 +74,7 @@ function ClosingFields(props: {
   const max = props.nowInput.startsWith(props.endDate) ? props.nowInput : `${props.endDate}T23:59`;
   return (
     <div className="grid gap-4 sm:grid-cols-2">
-      <AmountInput label="Saldo DANA saat penutupan" hint="Sesuai aplikasi DANA, sebelum sisa ditransfer ke reserve." value={props.amount} onChange={props.onAmount} />
+      <AmountInput label="Saldo DANA saat penutupan" hint="Sesuai aplikasi DANA, sebelum sisa ditransfer ke rekening tujuan." value={props.amount} onChange={props.onAmount} />
       <DateField type="datetime-local" label="Waktu saldo dilihat" value={props.closing} min={`${props.endDate}T00:00`} max={max} onChange={props.onClosing} />
     </div>
   );

@@ -10,8 +10,8 @@ export const budgetHoldMessage: Record<string, string> = {
   BALANCE_DISCREPANCY: "Ada selisih saldo BCA. Cocokkan saldo melalui halaman Akun sebelum mengikuti saran transfer.",
 };
 
-export function AiBudgetCard({ sourceName, budget, transferNow, transferHref }: {
-  sourceName: string; budget: AiBudgetAdvice; transferNow: string; transferHref?: string;
+export function AiBudgetCard({ sourceName, destinationName, budget, transferNow, transferHref }: {
+  sourceName: string; destinationName: string; budget: AiBudgetAdvice; transferNow: string; transferHref?: string;
 }) {
   return (
     <Card>
@@ -28,7 +28,7 @@ export function AiBudgetCard({ sourceName, budget, transferNow, transferHref }: 
         {budget.reservingNext ? <Row label={`Cadangan AI ${formatCycle(budget.nextCycleKey)}`}><Money value={budget.nextHeld} /></Row> : null}
         <Row label="Total dana AI yang ditahan"><Money value={budget.held} /></Row>
         <Row label="Saldo pribadi di luar budget"><Money value={budget.available} /></Row>
-        <Row label="Saran transfer ke tabungan" emphasis><Money value={transferNow} /></Row>
+        <Row label={`Saran transfer ke ${destinationName}`} emphasis><Money value={transferNow} /></Row>
       </dl>
       <p className="mt-3 text-sm text-muted">{budget.reservingNext
         ? `Saldo juga menyiapkan budget AI ${formatCycle(budget.nextCycleKey)}. Sisa bulan ini ikut mengisinya setelah tagihan bulan ini selesai.`
@@ -36,7 +36,7 @@ export function AiBudgetCard({ sourceName, budget, transferNow, transferHref }: 
       {budget.blockedReason ? <div className="mt-3"><Alert tone="review">{budgetHoldMessage[budget.blockedReason]}</Alert></div> : null}
       {parseIdrDecimal(budget.shortfall) > 0n ? <p className="mt-3 text-sm text-review-fg">Saldo pribadi belum menutup alokasi AI. Kekurangan <Money value={budget.shortfall} />.</p> : null}
       {parseIdrDecimal(budget.overrun) > 0n ? <p className="mt-3 text-sm text-review-fg">Pembayaran AI melampaui budget bulan ini sebesar <Money value={budget.overrun} />.</p> : null}
-      <p className="mt-3 text-xs text-muted">Pembayaran langganan mengurangi sisa budget. Saat pemasukan bulan ini dikonfirmasi atau pada hari terakhir bulan, saldo menyiapkan budget bulan berikutnya. Hanya kelebihan di luar cadangan yang disarankan ke tabungan. Biaya bank dan dana titipan terpisah.</p>
+      <p className="mt-3 text-xs text-muted">Pembayaran langganan mengurangi sisa budget. Saat pemasukan bulan ini dikonfirmasi atau pada hari terakhir bulan, saldo menyiapkan budget bulan berikutnya. Hanya kelebihan di luar cadangan yang disarankan ke {destinationName}. Biaya bank dan dana titipan terpisah.</p>
       {transferHref && parseIdrDecimal(transferNow) > 0n ? <div className="mt-3"><LinkButton href={transferHref} variant="primary">Catat transfer</LinkButton></div> : null}
     </Card>
   );

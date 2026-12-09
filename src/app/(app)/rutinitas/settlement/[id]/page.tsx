@@ -69,7 +69,7 @@ export default async function SettlementDetailPage({ params }: { params: Promise
 
       {target?.version ? (
         <Card>
-          <SectionTitle>Transfer ke reserve</SectionTitle>
+          <SectionTitle>Target transfer</SectionTitle>
           <dl>
             <Row label="Uang pribadi saat penutupan">
               <Money value={typeof asSettled.closingPersonal === "string" ? asSettled.closingPersonal : null} />

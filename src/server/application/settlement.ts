@@ -25,7 +25,7 @@ import {
 import { cashMemberOf, settlementAccountFor, type AccountRow } from "./accounts";
 import { dailyRuleFor, lastSettledEnd, recognizedIncomeFor } from "./daily-income";
 import { lockLedger, postLedgerEntry } from "./ledger";
-import { createTargetVersion, currentVersion, ensureTarget, reserveAccountId, routeTargets, type Route } from "./transfers";
+import { createTargetVersion, currentVersion, ensureTarget, targetRouteBasis, transferDestination, routeTargets, type Route } from "./transfers";
 import { sqlRows } from "@/server/db/rows";
 
 type Boundary = { date: string; recordedAt: Date };
@@ -241,7 +241,7 @@ async function postLivingDelta(tx: OwnerTx, ownerId: string, row: { id: string; 
 }
 
 async function weeklyRoute(tx: OwnerTx, ownerId: string, accountId: string): Promise<Route> {
-  return { sourceAccountId: accountId, destinationAccountId: await reserveAccountId(tx, ownerId) };
+  return { sourceAccountId: accountId, ...await transferDestination(tx, ownerId) };
 }
 
 /** Remaining of earlier actionable targets, counting only allocations recorded by `asOf`. */
@@ -437,7 +437,7 @@ export async function settle(tx: OwnerTx, ownerId: string, id: string, version: 
   const targetId = await ensureTarget(tx, ownerId, { contextType: "DANA_SETTLEMENT", contextKey: row.id, contextOrder: row.endDate }, route);
   await createTargetVersion(tx, ownerId, targetId, {
     amount: targetAmount,
-    basis: { closingPersonal: toIdrDecimal(reconstruction.closingPersonal), priorOutstanding: toIdrDecimal(prior), settlementId: row.id },
+    basis: { closingPersonal: toIdrDecimal(reconstruction.closingPersonal), priorOutstanding: toIdrDecimal(prior), settlementId: row.id, ...targetRouteBasis(route) },
     isActionable: true,
   });
 
@@ -534,7 +534,7 @@ export async function resyncSettlements(tx: OwnerTx, ownerId: string, poolAccoun
     if (amount !== version.amountMinor) {
       await createTargetVersion(tx, ownerId, targetId, {
         amount,
-        basis: { closingPersonal: toIdrDecimal(reconstruction.closingPersonal), priorOutstanding: toIdrDecimal(prior), settlementId: row.id, recalculated: true },
+        basis: { closingPersonal: toIdrDecimal(reconstruction.closingPersonal), priorOutstanding: toIdrDecimal(prior), settlementId: row.id, recalculated: true, ...targetRouteBasis(route) },
         isActionable: true,
       });
     }
