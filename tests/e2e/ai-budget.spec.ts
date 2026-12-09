@@ -44,9 +44,9 @@ test("activation changes advice across pages without changing any financial data
   expect(await asOwner(clients.runtime, user.id, (tx, p) => accountBalances(tx, p.ownerId))).toEqual(before);
   await page.getByRole("navigation", { name: "Navigasi utama" }).getByRole("link", { name: "Beranda", exact: true }).click();
   await expectBudget(page, "Total dana AI yang ditahan", "1.200.000");
-  await expectBudget(page, "Saran transfer ke tabungan", "300.000");
+  await expectBudget(page, "Saran transfer ke Jago", "300.000");
   await page.getByRole("navigation", { name: "Navigasi utama" }).getByRole("link", { name: "Rutinitas", exact: true }).click();
-  await expectBudget(page, "Saran transfer ke tabungan", "300.000");
+  await expectBudget(page, "Saran transfer ke Jago", "300.000");
   await expect(page.getByText("Tidak ada transfer yang menunggu", { exact: true })).toHaveCount(0);
   await budgetCard(page).getByRole("link", { name: "Catat transfer", exact: true }).click();
   await expect(page.getByLabel("Nominal transfer", { exact: true })).toHaveValue("300.000");
@@ -63,7 +63,7 @@ test("recording the recommended transfer preserves the held budget and external 
   await expect(page.getByText("Tersimpan", { exact: true })).toBeVisible();
   await page.getByRole("navigation", { name: "Navigasi utama" }).getByRole("link", { name: "Beranda", exact: true }).click();
   await expectBudget(page, "Total dana AI yang ditahan", "1.200.000");
-  await expectBudget(page, "Saran transfer ke tabungan", "Rp0");
+  await expectBudget(page, "Saran transfer ke Jago", "Rp0");
   await expect(page.getByRole("link", { name: /^Transfer BCA/ })).toHaveCount(0);
   const balances = await asOwner(clients.runtime, user.id, (tx, p) => accountBalances(tx, p.ownerId));
   expect(balances.accounts.find((a) => a.id === fixture.owner.accountIds.monthly)).toMatchObject({ personal: "1200000", external: "431999.93" });
@@ -79,10 +79,10 @@ test("advice and the transfer form remain available after all historical targets
     await recordOtherEvent(tx, p.ownerId, { direction: "INCOME", accountId: route.sourceAccountId, amount: "123456.78", businessDate: businessDateOf(new Date()) }, new Date());
   });
   await signIn(page);
-  await expectBudget(page, "Saran transfer ke tabungan", "123.456,78");
+  await expectBudget(page, "Saran transfer ke Jago", "123.456,78");
   await budgetCard(page).getByRole("link", { name: "Catat transfer", exact: true }).click();
   await expect(page.getByLabel("Nominal transfer", { exact: true })).toHaveValue("123.456,78");
-  await expectBudget(page, "Saran transfer ke tabungan", "123.456,78");
+  await expectBudget(page, "Saran transfer ke Jago", "123.456,78");
   const bounds = await page.evaluate(() => ({ width: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
   expect(bounds.scroll).toBeLessThanOrEqual(bounds.width);
 });

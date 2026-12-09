@@ -64,6 +64,17 @@ The runner checks every applied hash/timestamp against the committed journal, se
 
 Do not record test transactions in production. If a smoke step fails, roll back the deployment in Vercel; migrations are additive, so the previous version keeps working.
 
+### Repair transfer routing after an existing Jago split
+
+The release routes operational DANA/BCA transfers through Jago Utama while keeping Jago Tabungan as the reporting reserve. An owner who already split the accounts may have open legacy targets and actual transfers to Utama without fulfillment links. With authenticated Supabase CLI admin access, preview the repair first:
+
+```bash
+node scripts/repair-transfer-routing.mts --supabase-project-ref=<exact-project-ref>
+node scripts/repair-transfer-routing.mts --supabase-project-ref=<exact-project-ref> --apply
+```
+
+The first command only reads. Apply appends routing versions for unfinished targets and links existing, active transfers to targets that were actionable when those transfers were recorded. It excludes external money, reversed transfers, already-linked entries, and transfers recorded before readiness. It leaves historical excess unallocated. The transaction takes the owner's ledger lock, rejects a changed input snapshot, and verifies unchanged ledger entries/legs before commit. Repeating the repair must report zero remaining operations. No account, balance, ledger, opening snapshot, settlement, or schema is changed; completed target history remains intact. Reload the app after this operator action so prefetched pages are refreshed.
+
 ## 4. Telegram digest
 
 The daily digest (PRD v0.20 P6) sends the owner the titles of `Perlu dilakukan` at 08:00 `Asia/Jakarta`, at most once per business date, with no amounts. GitHub Actions calls `POST /api/internal/reminders`; the route reads the tasks as the bound owner and records the date before sending.

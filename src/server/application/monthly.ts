@@ -35,7 +35,8 @@ import {
   linkedAmounts,
   progressOf,
   remainingOf,
-  reserveAccountId,
+  transferDestination,
+  targetRouteBasis,
   routeTargets,
   type Route,
 } from "./transfers";
@@ -45,7 +46,7 @@ import { syncAiBudgetPlans } from "./ai-budget";
 type OccurrenceType = "MONTHLY_INCOME" | "RECURRING_EXPENSE";
 
 async function monthlyRoute(tx: OwnerTx, ownerId: string, accountId: string): Promise<Route> {
-  return { sourceAccountId: accountId, destinationAccountId: await reserveAccountId(tx, ownerId) };
+  return { sourceAccountId: accountId, ...await transferDestination(tx, ownerId) };
 }
 
 /**
@@ -223,7 +224,7 @@ type LoadedTargets = Map<string, Awaited<ReturnType<typeof routeTargets>>>;
 export async function syncCycleTargets(tx: OwnerTx, ownerId: string, now: Date): Promise<{ cycles: CycleData[]; targets: LoadedTargets }> {
   await syncMonthlyOccurrences(tx, ownerId, now);
   const cycles = await loadCycles(tx, ownerId);
-  const reserve = await reserveAccountId(tx, ownerId);
+  const destination = await transferDestination(tx, ownerId);
   const settings = await tx.select().from(monthlyAccountSetting).where(eq(monthlyAccountSetting.ownerId, ownerId));
   // Current targets per monthly account, dropped when this sync freezes a new one.
   const frozen: LoadedTargets = new Map();
@@ -236,7 +237,7 @@ export async function syncCycleTargets(tx: OwnerTx, ownerId: string, now: Date):
     if (!resolvedCycle(cycle)) blocked.add(cycle.accountId);
     if (priorBlocked || cycle.income?.status !== "CONFIRMED" || !resolvedCycle(cycle)) continue;
 
-    const route = { sourceAccountId: cycle.accountId, destinationAccountId: reserve };
+    const route = { sourceAccountId: cycle.accountId, ...destination };
     // Targets already frozen for this route are read once; only a cycle without one does work.
     if (!frozen.has(cycle.accountId)) frozen.set(cycle.accountId, await routeTargets(tx, ownerId, route));
     const existing = frozen.get(cycle.accountId)!.find((t) => t.contextType === "BCA_CYCLE" && t.contextKey === cycle.cycleKey);
@@ -263,6 +264,7 @@ export async function syncCycleTargets(tx: OwnerTx, ownerId: string, now: Date):
         priorOutstandingAtReadiness: toIdrDecimal(priorOutstanding),
         retainedFloorUsed: toIdrDecimal(floor),
         frozenOn: businessDateOf(now),
+        ...targetRouteBasis(route),
       },
       isActionable: true,
     });
@@ -472,8 +474,8 @@ export async function listMonthlyCycles(tx: OwnerTx, ownerId: string, now: Date)
   const targetsByAccount: LoadedTargets = new Map();
   const accountIds = [...new Set(cycles.map((cycle) => cycle.accountId))];
   if (accountIds.length > 0) {
-    const reserve = await reserveAccountId(tx, ownerId);
-    for (const accountId of accountIds) targetsByAccount.set(accountId, await routeTargets(tx, ownerId, { sourceAccountId: accountId, destinationAccountId: reserve }));
+    const destination = await transferDestination(tx, ownerId);
+    for (const accountId of accountIds) targetsByAccount.set(accountId, await routeTargets(tx, ownerId, { sourceAccountId: accountId, ...destination }));
   }
   const actuals = await actualsOf(
     tx,

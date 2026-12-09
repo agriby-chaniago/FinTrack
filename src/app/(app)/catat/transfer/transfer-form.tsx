@@ -23,12 +23,12 @@ export function TransferForm(props: {
   const { context } = props;
   const today = todayInJakarta();
   const firstOther = (id: string) => context.accounts.find((a) => a.id !== id)?.id ?? "";
-  // Most transfers go into the reserve, so the default source is the first other account.
-  const initialSource = props.prefill?.sourceAccountId ?? context.accounts.find((a) => a.id !== context.reserveAccountId)?.id ?? context.accounts[0]?.id ?? "";
+  // Operational transfers go to Utama after the reserve is split.
+  const initialSource = props.prefill?.sourceAccountId ?? context.accounts.find((a) => a.id !== context.transferDestinationAccountId && a.id !== context.reserveAccountId)?.id ?? context.accounts[0]?.id ?? "";
   const [source, setSource] = useState(initialSource);
   const [destination, setDestination] = useState(() => {
     // The Ke list never offers the source, so state must never start equal to it.
-    const preferred = props.prefill?.destinationAccountId ?? context.reserveAccountId;
+    const preferred = props.prefill?.destinationAccountId ?? context.transferDestinationAccountId;
     return preferred && preferred !== initialSource ? preferred : firstOther(initialSource);
   });
   const [amount, setAmount] = useState<string | null>(props.prefill?.amount ?? null);
@@ -79,7 +79,7 @@ export function TransferForm(props: {
         />
         <SelectField label="Ke" value={destination} onChange={setDestination} options={context.accounts.filter((a) => a.id !== source).map((a) => ({ value: a.id, label: a.name }))} />
       </div>
-      {hint?.budget ? <AiBudgetCard sourceName={context.accounts.find((account) => account.id === source)?.name ?? "BCA"} budget={hint.budget} transferNow={hint.transferNow} /> : null}
+      {hint?.budget ? <AiBudgetCard sourceName={context.accounts.find((account) => account.id === source)?.name ?? "BCA"} destinationName={context.accounts.find((account) => account.id === destination)!.name} budget={hint.budget} transferNow={hint.transferNow} /> : null}
       {hint && !hint.budget && hint.outstanding !== "0" ? (
         <Alert tone="info">
           Sisa saran transfer <Money value={hint.outstanding} />, bisa ditransfer sekarang <Money value={hint.transferNow} />.

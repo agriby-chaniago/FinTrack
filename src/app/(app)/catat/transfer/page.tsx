@@ -28,6 +28,9 @@ export default async function TransferPage({ searchParams }: { searchParams: Pro
     const remaining = parseIdrDecimal(target.remaining);
     const capped = parseIdrDecimal(now) < remaining ? parseIdrDecimal(now) : remaining;
     prefill = { sourceAccountId: target.route.sourceAccountId, destinationAccountId: target.route.destinationAccountId, amount: capped > 0n ? toIdrDecimal(capped) : null };
+  } else if (source && destination && source !== destination && context.accounts.some((a) => a.id === source) && context.accounts.some((a) => a.id === destination)) {
+    const suggestion = suggestions.find((s) => s.route.sourceAccountId === source && s.route.destinationAccountId === destination);
+    prefill = { sourceAccountId: source, destinationAccountId: destination, amount: suggestion && parseIdrDecimal(suggestion.transferNow) > 0n ? suggestion.transferNow : null };
   }
 
   return (

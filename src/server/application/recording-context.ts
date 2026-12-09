@@ -6,6 +6,7 @@ import { toIdrDecimal } from "@/lib/money";
 import { ApiError } from "@/server/api/errors";
 import type { OwnerTx } from "@/server/db/owner";
 import { account, externalHolding, externalSubject, onboardingSnapshot, openingAccountPosition, openingExternalPosition } from "@/server/db/schema/onboarding";
+import { primaryAccountIdFor } from "@/server/domain/transfer-routing";
 
 import { weeklySettlementAccountIds } from "./accounts";
 import { listCategories } from "./events";
@@ -19,6 +20,7 @@ export type RecordingContext = {
   accounts: RecordingAccount[];
   defaultSpecialSourceAccountId: string | null;
   reserveAccountId: string | null;
+  transferDestinationAccountId: string | null;
   categories: { id: string; name: string }[];
   subjects: { id: string; name: string; total: string; isArchived: boolean; positions: { accountId: string; accountName: string; amount: string }[] }[];
   /** First business date that may be recorded (PRD: cutover rules). */
@@ -39,6 +41,7 @@ export async function recordingContext(tx: OwnerTx, ownerId: string): Promise<Re
   const settings = await getSettings(tx, ownerId);
   const weekly = await weeklySettlementAccountIds(tx, ownerId);
   const { accounts } = await accountBalances(tx, ownerId);
+  const primary = settings.reserveAccountId ? primaryAccountIdFor(ownerId, settings.reserveAccountId) : null;
   return {
     accounts: accounts.map((a) => ({
       id: a.id,
@@ -51,6 +54,7 @@ export async function recordingContext(tx: OwnerTx, ownerId: string): Promise<Re
     })),
     defaultSpecialSourceAccountId: settings.defaultSpecialSourceAccountId,
     reserveAccountId: settings.reserveAccountId,
+    transferDestinationAccountId: accounts.some((a) => a.id === primary) ? primary : settings.reserveAccountId,
     categories: (await listCategories(tx, ownerId, { includeArchived: false })).map((c) => ({ id: c.id, name: c.displayName })),
     subjects: (await listExternalSubjects(tx, ownerId)).map((s) => ({ id: s.id, name: s.displayName, total: s.total, isArchived: s.isArchived, positions: s.positions })),
     cutoverDate: businessDateOf(snapshot.cutoverAt!),

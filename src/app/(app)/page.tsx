@@ -149,7 +149,7 @@ export default async function BerandaPage() {
 
       {data.bca.budgets.length > 0 ? (
         <section aria-label="Budget AI bulanan" className="grid gap-4 md:grid-cols-2">
-          {data.bca.budgets.map((suggestion) => suggestion.budget ? <AiBudgetCard key={suggestion.route.sourceAccountId} sourceName={suggestion.sourceName} budget={suggestion.budget} transferNow={suggestion.transferNow} transferHref={`/catat/transfer?source=${suggestion.route.sourceAccountId}&destination=${suggestion.route.destinationAccountId}`} /> : null)}
+          {data.bca.budgets.map((suggestion) => suggestion.budget ? <AiBudgetCard key={suggestion.route.sourceAccountId} sourceName={suggestion.sourceName} destinationName={suggestion.destinationName} budget={suggestion.budget} transferNow={suggestion.transferNow} transferHref={`/catat/transfer?source=${suggestion.route.sourceAccountId}&destination=${suggestion.route.destinationAccountId}`} /> : null)}
         </section>
       ) : null}
 

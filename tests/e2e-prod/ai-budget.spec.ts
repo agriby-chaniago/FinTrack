@@ -33,7 +33,7 @@ test("saving a new budget refreshes advice on prefetched home and routine tabs",
   await page.getByLabel("Password").fill(user.password);
   await page.getByRole("button", { name: "Masuk", exact: true }).click();
   const card = page.locator("section").filter({ has: page.getByRole("heading", { name: "Budget AI · BCA", exact: true }) }).last();
-  const suggestion = card.locator("dl > div").filter({ has: page.getByText("Saran transfer ke tabungan", { exact: true }) });
+  const suggestion = card.locator("dl > div").filter({ has: page.getByText("Saran transfer ke Jago", { exact: true }) });
   await expect(suggestion).toContainText("300.000");
   await expect.poll(() => prefetched.filter((path) => path === "/rutinitas").length).toBeGreaterThan(0);
   await page.goto("/pengaturan");
@@ -84,10 +84,10 @@ test("existing BCA cash reserves this month's AI budget before income is receive
   const row = (label: string) => card.locator("dl > div").filter({ has: page.getByText(label, { exact: true }) });
   await expect(row("Cadangan AI bulan ini")).toContainText("700.000");
   await expect(row("Total dana AI yang ditahan")).toContainText(expectedHeld);
-  await expect(row("Saran transfer ke tabungan")).toContainText(expectedSuggestion);
+  await expect(row("Saran transfer ke Jago")).toContainText(expectedSuggestion);
   await expect(card.getByText("Menunggu income", { exact: true })).toHaveCount(0);
   await page.getByRole("navigation", { name: "Navigasi utama" }).getByRole("link", { name: "Rutinitas", exact: true }).click();
-  await expect(row("Saran transfer ke tabungan")).toContainText(expectedSuggestion);
+  await expect(row("Saran transfer ke Jago")).toContainText(expectedSuggestion);
   await card.getByRole("link", { name: "Catat transfer", exact: true }).click();
   await expect(page.getByLabel("Nominal transfer", { exact: true })).toHaveValue(expectedSuggestion);
   await expect(row("Total dana AI yang ditahan")).toContainText(expectedHeld);

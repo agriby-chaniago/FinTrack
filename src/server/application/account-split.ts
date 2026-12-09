@@ -10,24 +10,11 @@ import { ApiError } from "@/server/api/errors";
 import { nonNegativeAmount, positiveAmount } from "@/server/api/schemas";
 import type { OwnerTx } from "@/server/db/owner";
 import { account, accountActivationPosition, ownerSetting } from "@/server/db/schema/onboarding";
+import { primaryAccountIdFor } from "@/server/domain/transfer-routing";
 
 import { listExternalSubjects, type ExternalSubjectView } from "./external-funds";
 import { accountBalances, lockLedger, postLedgerEntry, type AccountBalanceView } from "./ledger";
-import { transferDraft } from "./transfers";
-
-/**
- * Stable, namespaced UUID for this owner's split of this reserve. Keeping the
- * relationship in the existing account identity needs no schema extension and
- * does not depend on editable names, provider labels, or the expense default.
- * The namespace and version must remain stable once an owner confirms a split.
- */
-function primaryAccountIdFor(ownerId: string, reserveId: string): string {
-  const bytes = createHash("sha256").update(`fintrack:reserve-primary:v1:${ownerId}:${reserveId}`).digest().subarray(0, 16);
-  bytes[6] = (bytes[6] & 0x0f) | 0x80;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = bytes.toString("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
+import { rerouteOpenTargets, transferDraft } from "./transfers";
 
 /** One query; the account list can offer setup without loading balances twice. */
 export async function accountSplitStatus(tx: OwnerTx, ownerId: string) {
@@ -106,5 +93,6 @@ export async function splitReserveAccount(tx: OwnerTx, ownerId: string, input: S
     .where(and(eq(account.ownerId, ownerId), eq(account.id, view.reserveId)));
   await tx.update(ownerSetting).set({ defaultSpecialSourceAccountId: created.id, updatedAt: now })
     .where(eq(ownerSetting.ownerId, ownerId));
+  await rerouteOpenTargets(tx, ownerId, view.reserveId, created.id);
   return { primaryAccountId: created.id, reserveAccountId: view.reserveId, primaryBalance: toIdrDecimal(primary), savingsBalance: toIdrDecimal(total - primary), total: view.total, entryId };
 }

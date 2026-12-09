@@ -126,7 +126,7 @@ export default async function AkunPage() {
       <Card>
         <SectionTitle>{split.providerName} Utama dan Tabungan</SectionTitle>
         {split.primaryId ? (
-          <p className="text-sm text-muted">Saldo Utama dan Tabungan sudah terpisah. Riwayat sebelum pemisahan tetap mencerminkan saldo gabungan. Saran transfer ke reserve menuju Tabungan.</p>
+          <p className="text-sm text-muted">Saldo Utama dan Tabungan sudah terpisah. Riwayat sebelum pemisahan tetap mencerminkan saldo gabungan. Saran transfer masuk menuju Utama. Pemindahan ke Tabungan dicatat terpisah.</p>
         ) : (
           <>
             <p className="text-sm text-muted">Masih mencatat saldo gabungan? Bagi saldo yang sudah tercatat ke rekening Utama dan Tabungan.</p>

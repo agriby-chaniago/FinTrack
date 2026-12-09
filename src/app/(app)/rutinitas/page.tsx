@@ -56,7 +56,7 @@ export default async function RutinitasPage({ searchParams }: { searchParams: Pr
 
   return (
     <TabPage className="stagger space-y-8">
-      <PageHeader title="Rutinitas" description="Settlement mingguan, konfirmasi bulanan, dan transfer ke reserve." />
+      <PageHeader title="Rutinitas" description="Settlement mingguan, konfirmasi bulanan, dan transfer antar rekening." />
 
       {router.mode !== "NO_WEEKLY_ACCOUNT" ? (
         <section aria-labelledby="dana-title" className="space-y-3">
@@ -134,15 +134,15 @@ export default async function RutinitasPage({ searchParams }: { searchParams: Pr
 
       <section aria-labelledby="transfer-title">
         <SectionTitle>
-          <span id="transfer-title">Transfer ke reserve</span>
+          <span id="transfer-title">Saran transfer</span>
         </SectionTitle>
         {suggestions.length > 0 ? (
           <div className="mb-3 grid gap-3 md:grid-cols-2">
             {suggestions.map((s) => s.budget ? (
-              <AiBudgetCard key={s.route.sourceAccountId} sourceName={s.sourceName} budget={s.budget} transferNow={s.transferNow} transferHref={`/catat/transfer?source=${s.route.sourceAccountId}&destination=${s.route.destinationAccountId}`} />
+              <AiBudgetCard key={s.route.sourceAccountId} sourceName={s.sourceName} destinationName={s.destinationName} budget={s.budget} transferNow={s.transferNow} transferHref={`/catat/transfer?source=${s.route.sourceAccountId}&destination=${s.route.destinationAccountId}`} />
             ) : (
               <Card key={s.route.sourceAccountId}>
-                <p className="font-medium">{s.sourceName} → reserve</p>
+                <p className="font-medium">{s.sourceName} → {s.destinationName}</p>
                 <dl className="mt-2">
                   <Row label="Sisa saran">
                     <Money value={s.outstanding} />
@@ -333,7 +333,7 @@ function MonthlyCycleCard({ cycle }: { cycle: CycleView }) {
 
       {cycle.target ? (
         <dl className="mt-3 border-t border-border pt-3">
-          <Row label="Target transfer ke reserve">
+          <Row label="Target transfer">
             <Money value={cycle.target.amount} />
           </Row>
           <Row label="Sudah ditransfer">

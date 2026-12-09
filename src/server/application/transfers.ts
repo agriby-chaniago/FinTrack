@@ -12,21 +12,36 @@ import { ledgerLeg } from "@/server/db/schema/ledger";
 import { account, dailyIncomeRule, externalHolding, monthlyAccountSetting, monthlyIncomeRule, ownerSetting } from "@/server/db/schema/onboarding";
 import { transferAllocation, transferTarget, transferTargetVersion } from "@/server/db/schema/transfers";
 import type { LedgerEntryDraft, LedgerLeg } from "@/server/domain/ledger";
+import { allocateOldestFirst, primaryAccountIdFor, targetDestination } from "@/server/domain/transfer-routing";
 
 import { requireActiveCashAccounts } from "./accounts";
-import { accountBalances, postLedgerEntry, type AccountBalanceView, type CutoverDayAnswer, type PostResult } from "./ledger";
+import { accountBalances, lockLedger, postLedgerEntry, type AccountBalanceView, type CutoverDayAnswer, type PostResult } from "./ledger";
 import { aiBudgetViews, type AiBudgetView } from "./ai-budget";
 import type { CycleView } from "./monthly";
 
-export type Route = { sourceAccountId: string; destinationAccountId: string };
+export type Route = { sourceAccountId: string; destinationAccountId: string; legacyDestinationAccountId?: string };
 export type RouteKind = "DANA" | "BCA";
 export type ContextType = "DANA_SETTLEMENT" | "BCA_CYCLE";
 export type RetirementReason = "INCOME_NOT_RECEIVED" | "LIQUIDITY_WRITE_OFF";
 
-/** Saving routes: weekly-settlement account → reserve (DANA) and monthly account → reserve (BCA). */
-export async function routeKind(tx: OwnerTx, ownerId: string, route: Route): Promise<RouteKind | null> {
-  const [setting] = await tx.select({ reserve: ownerSetting.reserveAccountId }).from(ownerSetting).where(eq(ownerSetting.ownerId, ownerId));
-  if (!setting?.reserve || setting.reserve !== route.destinationAccountId) return null;
+/** Operational transfers go to Utama after splitting; reserve keeps its reporting identity. */
+export async function transferDestination(tx: OwnerTx, ownerId: string) {
+  const status = await (await import("./account-split")).accountSplitStatus(tx, ownerId);
+  return status.primaryId
+    ? { destinationAccountId: status.primaryId, legacyDestinationAccountId: status.reserveId }
+    : { destinationAccountId: status.reserveId };
+}
+
+const compatibleDestinations = (route: Pick<Route, "destinationAccountId" | "legacyDestinationAccountId">) =>
+  route.legacyDestinationAccountId ? [route.destinationAccountId, route.legacyDestinationAccountId] : [route.destinationAccountId];
+
+export const targetRouteBasis = (route: Route): Record<string, unknown> =>
+  route.legacyDestinationAccountId ? { transferDestinationAccountId: route.destinationAccountId } : {};
+
+/** Direct transfers to Tabungan remain valid, including allocations recorded before splitting. */
+export async function routeKind(tx: OwnerTx, ownerId: string, route: Route, loaded?: Awaited<ReturnType<typeof transferDestination>>): Promise<RouteKind | null> {
+  const destinations = loaded ?? await transferDestination(tx, ownerId);
+  if (!compatibleDestinations(destinations).includes(route.destinationAccountId)) return null;
   const [daily] = await tx
     .select({ id: dailyIncomeRule.id })
     .from(dailyIncomeRule)
@@ -52,9 +67,16 @@ export async function ensureTarget(
   context: { contextType: ContextType; contextKey: string; contextOrder: string },
   route: Route,
 ): Promise<string> {
+  if (route.legacyDestinationAccountId) {
+    const [existing] = await tx.select({ id: transferTarget.id }).from(transferTarget).where(and(
+      eq(transferTarget.ownerId, ownerId), eq(transferTarget.contextType, context.contextType), eq(transferTarget.contextKey, context.contextKey),
+      eq(transferTarget.sourceAccountId, route.sourceAccountId), inArray(transferTarget.destinationAccountId, compatibleDestinations(route)),
+    ));
+    if (existing) return existing.id;
+  }
   await tx
     .insert(transferTarget)
-    .values({ ownerId, ...context, ...route })
+    .values({ ownerId, ...context, sourceAccountId: route.sourceAccountId, destinationAccountId: route.destinationAccountId })
     .onConflictDoNothing();
   const [row] = await tx
     .select({ id: transferTarget.id })
@@ -103,7 +125,7 @@ export async function createTargetVersion(
     ownerId,
     targetId,
     amountMinor: version.amount < 0n ? 0n : version.amount,
-    basis: version.basis,
+    basis: { ...(previous && targetDestination(previous.basis) ? { transferDestinationAccountId: targetDestination(previous.basis) } : {}), ...version.basis },
     isActionable: version.isActionable,
     retirementReason: version.isActionable ? null : (version.retirementReason ?? "LIQUIDITY_WRITE_OFF"),
     supersedesId: previous?.id ?? null,
@@ -124,7 +146,7 @@ export async function linkedAmounts(tx: OwnerTx, ownerId: string, targetIds: str
   return result;
 }
 
-type RouteTarget = { id: string; contextType: string; contextKey: string; contextOrder: string; version: VersionRow | null; linked: bigint };
+type RouteTarget = { id: string; contextType: string; contextKey: string; contextOrder: string; destinationAccountId: string; version: VersionRow | null; linked: bigint };
 
 export async function routeTargets(tx: OwnerTx, ownerId: string, route: Route): Promise<RouteTarget[]> {
   const targets = await tx
@@ -134,7 +156,7 @@ export async function routeTargets(tx: OwnerTx, ownerId: string, route: Route): 
       and(
         eq(transferTarget.ownerId, ownerId),
         eq(transferTarget.sourceAccountId, route.sourceAccountId),
-        eq(transferTarget.destinationAccountId, route.destinationAccountId),
+        inArray(transferTarget.destinationAccountId, compatibleDestinations(route)),
       ),
     )
     .orderBy(asc(transferTarget.contextOrder), asc(transferTarget.createdAt));
@@ -151,6 +173,7 @@ export async function routeTargets(tx: OwnerTx, ownerId: string, route: Route): 
     contextType: target.contextType,
     contextKey: target.contextKey,
     contextOrder: target.contextOrder,
+    destinationAccountId: target.destinationAccountId,
     version: versions.find((version) => version.targetId === target.id) ?? null,
     linked: linked.get(target.id) ?? 0n,
   }));
@@ -190,35 +213,44 @@ export async function allocatePersonalComponent(
   date: string,
 ): Promise<void> {
   if (personal <= 0n) return;
-  const kind = await routeKind(tx, ownerId, route);
+  const destinations = await transferDestination(tx, ownerId);
+  const kind = await routeKind(tx, ownerId, route, destinations);
   if (!kind) return;
 
-  const targets = await routeTargets(tx, ownerId, route);
+  const targetRoute = { sourceAccountId: route.sourceAccountId, ...destinations };
+  const targets = await routeTargets(tx, ownerId, targetRoute);
   const actionable = targets.filter((target) => target.version?.isActionable);
-  let left = personal;
-  for (const target of actionable) {
-    const take = remainingOf(target) < left ? remainingOf(target) : left;
-    await insertAllocation(tx, ownerId, entryId, target.id, take, 1);
-    left -= take;
-    if (left === 0n) return;
+  const { allocations, left } = allocateOldestFirst(actionable.map((target) => ({ id: target.id, remaining: remainingOf(target) })), personal);
+  const allocate = async (target: RouteTarget, amount: bigint) => {
+    if (target.destinationAccountId === targetRoute.legacyDestinationAccountId && targetDestination(target.version!.basis) !== targetRoute.destinationAccountId) {
+      await createTargetVersion(tx, ownerId, target.id, {
+        amount: target.version!.amountMinor, basis: { ...target.version!.basis as Record<string, unknown>, ...targetRouteBasis(targetRoute) }, isActionable: true,
+      });
+      target.version = { ...target.version!, basis: { ...target.version!.basis as Record<string, unknown>, ...targetRouteBasis(targetRoute) } };
+    }
+    await insertAllocation(tx, ownerId, entryId, target.id, amount, 1);
+  };
+  for (const allocation of allocations) {
+    await allocate(actionable.find((target) => target.id === allocation.targetId)!, allocation.amount);
   }
+  if (left === 0n) return;
 
   if (kind === "BCA") {
     const [setting] = await tx.select().from(monthlyAccountSetting)
       .where(and(eq(monthlyAccountSetting.ownerId, ownerId), eq(monthlyAccountSetting.accountId, route.sourceAccountId)));
     // Fill historical targets, then keep the budget surplus unallocated. Its
-    // actual ledger transfer still counts as saving; it is not an exceeded old plan.
+    // actual ledger transfer stands on its own; it is not an exceeded old plan.
     if (setting?.aiBudgetFirstCycle && cycleKeyOf(date) >= setting.aiBudgetFirstCycle) return;
   }
 
   if (actionable.length > 0) {
-    await insertAllocation(tx, ownerId, entryId, actionable[actionable.length - 1].id, left, 1);
+    await allocate(actionable[actionable.length - 1], left);
     return;
   }
 
   if (kind === "BCA") {
     const cycle = cycleKeyOf(date);
-    const targetId = await ensureTarget(tx, ownerId, { contextType: "BCA_CYCLE", contextKey: cycle, contextOrder: cycle }, route);
+    const targetId = await ensureTarget(tx, ownerId, { contextType: "BCA_CYCLE", contextKey: cycle, contextOrder: cycle }, targetRoute);
     if (!(await currentVersion(tx, ownerId, targetId))) await insertAllocation(tx, ownerId, entryId, targetId, left, 1);
   }
 }
@@ -385,6 +417,8 @@ export async function listTargets(tx: OwnerTx, ownerId: string): Promise<TargetV
   const linked = await linkedAmounts(tx, ownerId, ids);
   return targets.map((row) => {
     const target = { version: versions.find((version) => version.targetId === row.id) ?? null, linked: linked.get(row.id) ?? 0n };
+    const override = targetDestination(target.version?.basis);
+    const destination = override && names.has(override) ? override : row.destinationAccountId;
     return {
       id: row.id,
       contextType: row.contextType,
@@ -393,8 +427,8 @@ export async function listTargets(tx: OwnerTx, ownerId: string): Promise<TargetV
       route: {
         sourceAccountId: row.sourceAccountId,
         sourceName: names.get(row.sourceAccountId)!,
-        destinationAccountId: row.destinationAccountId,
-        destinationName: names.get(row.destinationAccountId)!,
+        destinationAccountId: destination,
+        destinationName: names.get(destination)!,
       },
       version: target.version && {
         id: target.version.id,
@@ -411,11 +445,22 @@ export async function listTargets(tx: OwnerTx, ownerId: string): Promise<TargetV
   });
 }
 
+/** Append routing metadata only for unfinished targets; settled history stays untouched. */
+export async function rerouteOpenTargets(tx: OwnerTx, ownerId: string, reserveId: string, primaryId: string) {
+  for (const target of await listTargets(tx, ownerId)) {
+    if (target.route.destinationAccountId !== reserveId || !target.version?.isActionable || parseIdrDecimal(target.remaining) === 0n) continue;
+    await createTargetVersion(tx, ownerId, target.id, {
+      amount: parseIdrDecimal(target.version.amount), basis: { ...target.version.basis as Record<string, unknown>, transferDestinationAccountId: primaryId }, isActionable: true,
+    });
+  }
+}
+
 /**
  * `Tutup target` (PRD v0.18): an explicit, final write-off of an actionable
  * target that can no longer be fulfilled. Allocations and transfers stay.
  */
 export async function closeTarget(tx: OwnerTx, ownerId: string, targetId: string): Promise<void> {
+  await lockLedger(tx, ownerId);
   const [target] = await tx.select().from(transferTarget).where(and(eq(transferTarget.ownerId, ownerId), eq(transferTarget.id, targetId)));
   if (!target) throw new ApiError("NOT_FOUND");
   const version = await currentVersion(tx, ownerId, targetId);
@@ -445,6 +490,8 @@ export async function transferSuggestions(
 ) {
   const reserve = await reserveAccountId(tx, ownerId);
   const accounts = loaded.balances ?? (await accountBalances(tx, ownerId)).accounts;
+  const primary = primaryAccountIdFor(ownerId, reserve);
+  const destination = accounts.some((a) => a.id === primary) ? primary : reserve;
   const targets = loaded.targets ?? (await listTargets(tx, ownerId));
   const floors = await tx.select().from(monthlyAccountSetting).where(eq(monthlyAccountSetting.ownerId, ownerId));
   const daily = new Set((await tx.select({ id: dailyIncomeRule.accountId }).from(dailyIncomeRule).where(eq(dailyIncomeRule.ownerId, ownerId))).map((r) => r.id));
@@ -457,9 +504,9 @@ export async function transferSuggestions(
     if (balance.id === reserve) continue;
     const kind: RouteKind | null = daily.has(balance.id) ? "DANA" : monthly.has(balance.id) ? "BCA" : null;
     if (!kind) continue;
-    const route = { sourceAccountId: balance.id, destinationAccountId: reserve };
+    const route = { sourceAccountId: balance.id, destinationAccountId: destination };
     const outstanding = targets
-      .filter((target) => target.route.sourceAccountId === balance.id && target.route.destinationAccountId === reserve)
+      .filter((target) => target.route.sourceAccountId === balance.id && [destination, reserve].includes(target.route.destinationAccountId))
       .reduce((sum, target) => sum + parseIdrDecimal(target.remaining), 0n);
     const budget = kind === "BCA" ? budgets.get(balance.id) : undefined;
     const floor = budget ? parseIdrDecimal(budget.held) : kind === "BCA" ? (floors.find((row) => row.accountId === balance.id)?.retainedBalanceFloorMinor ?? 0n) : 0n;
@@ -471,6 +518,7 @@ export async function transferSuggestions(
       kind,
       route,
       sourceName: balance.displayName,
+      destinationName: accounts.find((a) => a.id === destination)!.displayName,
       outstanding: toIdrDecimal(outstanding),
       transferNow: toIdrDecimal(transferNow),
       /** Outstanding targets exceed what the source can currently cover. */
